@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add Meta AI bot support: direct prompts to `@bot` JIDs with message secret and persona metadata (`sendBotPrompt`, `sendMetaAiPrompt` with discovery and fallback), inline group invocation with an encrypted bot sidecar (`invokeBotInGroup`), `msmsg` reply decryption, and streaming chunk assembly through `Listener.onBotChunk` (chunks also arrive via `onMessage`).
+- Add AI rich response messages: `RichMessage` builder/parser for text, code, table, inline/grid image, latex, map, dynamic, and unified-response JSON submessages; `sendRichResponse`/`sendRichUnified`, rich text extraction in `decoded.text()`, and `decoded.richResponse()`.
+- Send reporting tokens on eligible outgoing messages by default (`sendReportingTokens`), so ordinary messages in groups containing Meta AI are delivered; outgoing messages now carry a persisted message secret for token/add-on derivation.
+- Reorganize examples into per-topic files (`Basic`, `Client`, `Group`, `Interactive`, `Media`, `Message`, `Pair`, `QuoteReaction`) and remove `SimpleBot`/`Main`.
+
 - Add community management: `createCommunity` (description, default membership approval mode, allow non-admin subgroup creation, general chat options), `createCommunityGroup` for visible/hidden subgroups, `getAnnouncementGroup` for the server-created default subgroup, hidden-aware `linkGroup`, and membership settings (`setCommunityJoinApprovalMode`, `setCommunityMemberAddMode`, `setCommunityAllowNonAdminSubGroupCreation`, community join-request listing/approval). `CommunitySubGroup` now reports `hidden` and `generalChat`; `GroupInfo` classifies parent/linked/default/general/hidden groups and parses membership setting nodes.
 
 

@@ -101,6 +101,19 @@ public final class GroupSender {
                                      String groupJid,
                                      List<String> participantDeviceJids,
                                      Wa.Message message) {
+        return buildStanza(protocolStore, senderKeyStore, creds, msgId,
+            groupJid, participantDeviceJids, message, List.of());
+    }
+
+    /** Group stanza with extra outer nodes (bot sidecar, reporting). */
+    public static Result buildStanza(JaWaProtocolStore protocolStore,
+                                     SenderKeyStore senderKeyStore,
+                                     AuthCreds creds,
+                                     String msgId,
+                                     String groupJid,
+                                     List<String> participantDeviceJids,
+                                     Wa.Message message,
+                                     List<BinaryNode> extraNodes) {
         Objects.requireNonNull(protocolStore);
         Objects.requireNonNull(senderKeyStore);
         Objects.requireNonNull(message);
@@ -190,6 +203,7 @@ public final class GroupSender {
         }
         BinaryNode biz = BizNode.buildIfNeeded(message);
         if (biz != null) outer.add(biz);
+        if (extraNodes != null) outer.addAll(extraNodes);
 
         String phash = computeParticipantListHash(participantDeviceJids);
         Map<String, String> attrs = new LinkedHashMap<>();

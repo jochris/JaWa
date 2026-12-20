@@ -2,6 +2,7 @@ package id.jawa.feature.messaging;
 
 
 import com.google.protobuf.InvalidProtocolBufferException;
+import id.jawa.feature.bot.RichMessage;
 import id.jawa.protocol.codec.BinaryNode;
 import id.jawa.proto.Wa;
 import id.jawa.domain.model.Jid;
@@ -67,12 +68,8 @@ public final class MessageReceiver {
         public Decoded withAddon(DecryptedAddon decryptedAddon) {
             String addonText = text;
             if (decryptedAddon != null && decryptedAddon.message() != null) {
-                Wa.Message inner = decryptedAddon.message();
-                if (inner.hasConversation()) addonText = inner.getConversation();
-                else if (inner.hasExtendedTextMessage()
-                        && inner.getExtendedTextMessage().hasText()) {
-                    addonText = inner.getExtendedTextMessage().getText();
-                }
+                String extracted = RichMessage.plainText(decryptedAddon.message());
+                if (extracted != null) addonText = extracted;
             }
             return new Decoded(senderJid, groupJid, msgId, encType, message,
                 addonText, interactive, timestamp, decryptedAddon,
@@ -82,6 +79,15 @@ public final class MessageReceiver {
         /** Chat JID this message belongs to (group or DM sender). */
         public String chatJid() {
             return groupJid != null ? groupJid : senderJid;
+        }
+
+        /** Parsed AI rich response, empty when this is not a rich message. */
+        public RichMessage.Parsed richResponse() {
+            return RichMessage.parse(message);
+        }
+
+        public boolean isRichResponse() {
+            return richResponse().isRich();
         }
     }
 
@@ -185,6 +191,12 @@ public final class MessageReceiver {
             } else if (message.hasDeviceSentMessage() && message.getDeviceSentMessage().hasMessage()) {
                 message = message.getDeviceSentMessage().getMessage();
                 unwrapped = true;
+            } else if (message.hasBotInvokeMessage() && message.getBotInvokeMessage().hasMessage()) {
+                message = message.getBotInvokeMessage().getMessage();
+                unwrapped = true;
+            } else if (message.hasBotForwardedMessage() && message.getBotForwardedMessage().hasMessage()) {
+                message = message.getBotForwardedMessage().getMessage();
+                unwrapped = true;
             } else if (message.hasEditedMessage() && message.getEditedMessage().hasMessage()) {
                 // Keep the editedMessage wrapper: its inner protocol message
                 // carries the edit target. Only unwrap for text extraction
@@ -193,11 +205,7 @@ public final class MessageReceiver {
             }
         }
 
-        String text = message.hasConversation() ? message.getConversation() : null;
-        if (text == null && message.hasExtendedTextMessage()
-                && message.getExtendedTextMessage().hasText()) {
-            text = message.getExtendedTextMessage().getText();
-        }
+        String text = RichMessage.plainText(message);
 
         InteractiveResponse interactive = parseInteractive(message);
         LOG.debug("Decoded {} from {}{} (encType={}, text={}, interactive={})",
@@ -212,13 +220,10 @@ public final class MessageReceiver {
     /** Extracts plain text from a message, unwrapping common containers. */
     public static String extractText(Wa.Message message) {
         if (message == null) return null;
+        String rich = RichMessage.plainText(message);
+        if (rich != null) return rich;
         Wa.Message inner = MessageSecretManager.unwrap(message);
-        if (inner == null) return null;
-        if (inner.hasConversation()) return inner.getConversation();
-        if (inner.hasExtendedTextMessage() && inner.getExtendedTextMessage().hasText()) {
-            return inner.getExtendedTextMessage().getText();
-        }
-        return null;
+        return RichMessage.plainText(inner);
     }
 
     /**

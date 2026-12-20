@@ -52,6 +52,9 @@ import id.jawa.feature.appstate.AppStateProcessor;
 import id.jawa.feature.appstate.AppStateStateStore;
 import id.jawa.feature.appstate.FileAppStateKeyStorage;
 import id.jawa.feature.appstate.PatchName;
+import id.jawa.feature.bot.BotMessages;
+import id.jawa.feature.bot.ReportingToken;
+import id.jawa.feature.bot.RichMessage;
 import id.jawa.feature.identity.IdentityManager;
 import id.jawa.feature.history.HistorySyncManager;
 import id.jawa.feature.identity.PrivacyTokenStanzas;
@@ -239,6 +242,14 @@ public final class JaWaClient implements AutoCloseable {
         default void onMessage(MessageReceiver.Decoded decoded) {}
 
         /**
+         * Called for every decrypted Meta AI streaming chunk. The same
+         * chunk also arrives through {@link #onMessage}; use
+         * {@code chunk.assembledText()} for the current full answer and
+         * {@code chunk.finalChunk()} to detect completion.
+         */
+        default void onBotChunk(BotMessages.Chunk chunk) {}
+
+        /**
          * Called when a delivery, read, or playback receipt is received.
          *
          * @param receipt Parsed receipt information
@@ -372,6 +383,9 @@ public final class JaWaClient implements AutoCloseable {
     private final Set<String> historyChunksDone =
         ConcurrentHashMap.newKeySet();
     private boolean autoPlaceholderResend = true;
+    private boolean sendReportingTokens = true;
+    private final BotMessages.ChunkAssembler botChunkAssembler =
+        new BotMessages.ChunkAssembler();
     private int maxIncomingRetryRequests = 10;
     private long placeholderResendMaxAgeDays = 14;
     private long placeholderResendDelaySeconds = 5;
@@ -791,6 +805,18 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     public boolean autoPlaceholderResend() { return autoPlaceholderResend; }
+
+    /**
+     * Enables or disables reporting tokens on eligible outgoing messages.
+     * Groups containing Meta AI drop ordinary messages without one, so
+     * this defaults to enabled.
+     */
+    public JaWaClient sendReportingTokens(boolean enabled) {
+        this.sendReportingTokens = enabled;
+        return this;
+    }
+
+    public boolean sendReportingTokens() { return sendReportingTokens; }
 
     /** Maximum resends answered per requesting device and message id. */
     public JaWaClient maxIncomingRetryRequests(int max) {
@@ -1545,6 +1571,166 @@ public final class JaWaClient implements AutoCloseable {
             : sendDmMessage(chatJid, msg);
     }
 
+
+    /**
+     * Stamps a message secret (and bot persona for {@code @bot} chats) so
+     * reporting tokens and bot replies can be derived from it.
+     */
+    private Wa.Message prepareOutbound(String chatJid, Wa.Message msg) {
+        Wa.Message prepared = MessageEncoder.ensureMessageSecret(msg);
+        boolean botChat = BotMessages.isBotJid(chatJid);
+        boolean needsSecret = botChat
+            || (sendReportingTokens && ReportingToken.eligible(prepared)
+                && chatJid != null && !chatJid.endsWith("@newsletter")
+                && !"status@broadcast".equals(chatJid));
+        boolean hasSecret = prepared.hasMessageContextInfo()
+            && prepared.getMessageContextInfo().hasMessageSecret()
+            && prepared.getMessageContextInfo().getMessageSecret().size() == 32;
+        if (needsSecret && !hasSecret) {
+            Wa.MessageContextInfo.Builder context =
+                prepared.hasMessageContextInfo()
+                    ? prepared.getMessageContextInfo().toBuilder()
+                    : Wa.MessageContextInfo.newBuilder();
+            context.setMessageSecret(ByteString.copyFrom(Bytes.random(32)));
+            prepared = prepared.toBuilder().setMessageContextInfo(context).build();
+            hasSecret = true;
+        }
+        if (botChat && (!prepared.hasMessageContextInfo()
+                || !prepared.getMessageContextInfo().hasBotMetadata()
+                || !prepared.getMessageContextInfo().getBotMetadata()
+                    .hasPersonaId())) {
+            byte[] secret = hasSecret ? prepared.getMessageContextInfo()
+                .getMessageSecret().toByteArray() : Bytes.random(32);
+            prepared = BotMessages.withBotContext(prepared,
+                BotMessages.META_AI_PERSONA, secret, null);
+        }
+        return prepared;
+    }
+
+    private BinaryNode withReportingToken(BinaryNode stanza, Wa.Message msg,
+                                          String msgId, String senderJid,
+                                          String chatJid) {
+        if (!sendReportingTokens || !ReportingToken.eligible(msg)) return stanza;
+        BinaryNode reporting = ReportingToken.node(msg, msgId, senderJid, chatJid);
+        if (reporting == null) return stanza;
+        List<BinaryNode> children = new ArrayList<>(stanza.childrenList());
+        children.add(reporting);
+        return new BinaryNode(stanza.tag(), stanza.attrs(), children);
+    }
+
+    private String reportingSenderJid(String chatJid) {
+        List<String> own = ownJids();
+        if (own.isEmpty()) return null;
+        if (BotMessages.isBotJid(chatJid)) {
+            for (String candidate : own) {
+                if (IdentityManager.isLid(candidate)) return candidate;
+            }
+        }
+        return ownJidFor(chatJid);
+    }
+
+    /** Sends an AI rich response message to any chat. */
+    public CompletableFuture<String> sendRichResponse(
+            String chatJid, List<RichMessage.Submessage> submessages) {
+        return sendMessage(chatJid, RichMessage.build(submessages));
+    }
+
+    /** Sends a rich message with a unified-response JSON payload. */
+    public CompletableFuture<String> sendRichUnified(
+            String chatJid, String json,
+            List<RichMessage.Submessage> fallback) {
+        return sendMessage(chatJid, RichMessage.buildUnified(json, fallback));
+    }
+
+    /** Edits a message with arbitrary new content, including rich. */
+    public CompletableFuture<String> sendEdit(
+            String chatJid, String targetMsgId, Wa.Message newContent) {
+        Wa.Message msg = MessageEncoder.edit(
+            chatJid, targetMsgId, newContent, System.currentTimeMillis());
+        return chatJid.endsWith("@g.us")
+            ? sendGroupMessage(chatJid, msg)
+            : sendDmMessage(chatJid, msg);
+    }
+
+    /**
+     * Sends a prompt directly to a bot JID. The reply streams back through
+     * {@link Listener#onBotChunk} and {@link Listener#onMessage}.
+     */
+    public CompletableFuture<String> sendBotPrompt(
+            String botJid, String personaId, String text) {
+        Wa.Message prompt = BotMessages.directPrompt(text, personaId,
+            Bytes.random(32));
+        return sendDmMessage(botJid, prompt);
+    }
+
+    /** Prompts Meta AI, discovering the bot JID/persona when possible. */
+    public CompletableFuture<String> sendMetaAiPrompt(String text) {
+        return getBotList().handle((bots, error) -> {
+            if (error == null && bots != null) {
+                for (BotListInfo bot : bots) {
+                    if (bot.botJid() != null && bot.personaId() != null) {
+                        return bot;
+                    }
+                }
+            }
+            return new BotListInfo(BotMessages.META_AI_PERSONA,
+                BotMessages.META_AI_JID);
+        }).thenCompose(bot -> sendBotPrompt(bot.botJid(), bot.personaId(), text));
+    }
+
+    /**
+     * Invokes a bot inline in a group: the group sees the mention message
+     * and the bot receives an encrypted sidecar copy.
+     */
+    public CompletableFuture<String> invokeBotInGroup(
+            String groupJid, String botJid, String personaId, String text) {
+        String mention = "@" + BotMessages.bare(botJid).split("@")[0] + " ";
+        String promptText = text != null && text.startsWith(mention.strip())
+            ? text : mention + (text == null ? "" : text);
+        BotMessages.InlinePrompt prompt = BotMessages.inlinePrompt(
+            promptText, botJid, personaId, Bytes.random(32));
+        return queryDevices(List.of(botJid)).thenCompose(devicesMap -> {
+            List<String> botDevices = new ArrayList<>();
+            Jid base = Jid.parse(botJid);
+            for (DeviceInfo device : devicesMap.getOrDefault(botJid, List.of())) {
+                botDevices.add(device.asJid(base.user(), base.server()).asString());
+            }
+            if (botDevices.isEmpty()) botDevices.add(botJid);
+            return fetchBundlesAndInstallSessions(botDevices)
+                .thenCompose(addresses -> {
+                    BinaryNode sidecar = buildBotSidecar(botJid, botDevices,
+                        prompt.sidecarMessage());
+                    return sendGroupMessage(groupJid, prompt.groupMessage(),
+                        sidecar == null ? List.of() : List.of(sidecar));
+                });
+        });
+    }
+
+    private BinaryNode buildBotSidecar(String botJid, List<String> botDevices,
+                                       Wa.Message sidecarMessage) {
+        List<BinaryNode> recipients = new ArrayList<>();
+        byte[] padded = MessageEncoder.encode(sidecarMessage);
+        for (String deviceJid : botDevices) {
+            Jid jid = Jid.parse(deviceJid);
+            if (jid == null) continue;
+            try {
+                var cipher = new org.whispersystems.libsignal.SessionCipher(
+                    protocolStore, SessionBootstrap.addressFor(jid));
+                var ciphertext = cipher.encrypt(padded);
+                String type = ciphertext.getType()
+                    == org.whispersystems.libsignal.protocol.CiphertextMessage
+                        .PREKEY_TYPE ? "pkmsg" : "msg";
+                recipients.add(new BinaryNode("to", Map.of("jid", deviceJid),
+                    List.of(new BinaryNode("enc",
+                        Map.of("v", "2", "type", type), ciphertext.serialize()))));
+            } catch (Exception e) {
+                LOG.warn("Bot sidecar encrypt failed for {}: {}", deviceJid, e);
+            }
+        }
+        if (recipients.isEmpty()) return null;
+        return new BinaryNode("bot", Map.of(), recipients);
+    }
+
     public CompletableFuture<String> sendPoll(
             String chatJid, String name, List<String> options, int selectableCount) {
         Wa.Message msg = MessageEncoder.pollMessage(name, options, selectableCount);
@@ -1997,8 +2183,8 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String>
             sendDmMessage(String toUser, Wa.Message msg) {
-        final Wa.Message outboundMsg = wrapEphemeralIfNeeded(toUser,
-            MessageEncoder.ensureMessageSecret(msg));
+        final Wa.Message outboundMsg = prepareOutbound(toUser,
+            wrapEphemeralIfNeeded(toUser, msg));
         String ownBareJid;
         if (toUser != null && toUser.endsWith("@lid") && creds.meLid != null && !creds.meLid.isBlank()) {
             Jid lidJid = Jid.parse(creds.meLid);
@@ -2073,7 +2259,8 @@ public final class JaWaClient implements AutoCloseable {
                     if (privacyTokenEligible(toUser)) {
                         pendingDmRecipients.put(msgId, toUser);
                     }
-                    send(result.stanza());
+                    send(withReportingToken(result.stanza(), outboundMsg,
+                        msgId, reportingSenderJid(toUser), toUser));
                     sentMessageCache.put(toUser, msgId, outboundMsg);
                     if (!result.failedRecipients().isEmpty()) {
                         LOG.warn("DM {} could not be encrypted for {} device(s) {}; "
@@ -2188,8 +2375,13 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String>
             sendGroupMessage(String groupJid, Wa.Message msg) {
-        final Wa.Message outboundMsg = wrapEphemeralIfNeeded(groupJid,
-            MessageEncoder.ensureMessageSecret(msg));
+        return sendGroupMessage(groupJid, msg, List.of());
+    }
+
+    CompletableFuture<String> sendGroupMessage(
+            String groupJid, Wa.Message msg, List<BinaryNode> extraNodes) {
+        final Wa.Message outboundMsg = prepareOutbound(groupJid,
+            wrapEphemeralIfNeeded(groupJid, msg));
         GroupListQuery.GroupInfo cached = groupCache.get(groupJid);
         CompletableFuture<GroupListQuery.GroupInfo> targetFuture =
             cached != null
@@ -2224,10 +2416,18 @@ public final class JaWaClient implements AutoCloseable {
                     String msgId = generateMessageId();
                     messageSendLock.lock();
                     try {
+                        List<BinaryNode> extras = new ArrayList<>(extraNodes);
+                        if (sendReportingTokens
+                                && ReportingToken.eligible(outboundMsg)) {
+                            BinaryNode reporting = ReportingToken.node(
+                                outboundMsg, msgId,
+                                reportingSenderJid(groupJid), groupJid);
+                            if (reporting != null) extras.add(reporting);
+                        }
                         GroupSender.Result result =
                             GroupSender.buildStanza(
                                 protocolStore, senderKeyStore, creds, msgId,
-                                groupJid, allDeviceJids, outboundMsg);
+                                groupJid, allDeviceJids, outboundMsg, extras);
                         if (result.phash() != null && !result.phash().isEmpty()) {
                             groupPhashMap.put(groupJid, result.phash());
                         }
@@ -3391,6 +3591,11 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     private void handleInboundMessage(BinaryNode message) {
+        BotMessages.MsmsgStanza msmsg = BotMessages.parseMsmsg(message);
+        if (msmsg != null) {
+            handleBotChunk(message, msmsg);
+            return;
+        }
         Optional<RetryManager.UnavailableKind> unavailable =
             RetryManager.classifyUnavailable(message);
         if (unavailable.isPresent()) {
@@ -3422,6 +3627,99 @@ public final class JaWaClient implements AutoCloseable {
             schedulePlaceholderResend(chatJid, senderJid, message.attr("id"),
                 timestamp, isOwnSender(senderJid));
         }
+    }
+
+
+    /** Decrypts a Meta AI {@code msmsg} streaming chunk and dispatches it. */
+    private void handleBotChunk(BinaryNode stanza,
+                                BotMessages.MsmsgStanza msmsg) {
+        sendAck(stanza);
+        String chatJid = msmsg.chatJid();
+        List<String> candidates = BotMessages.senderCandidates(
+            msmsg.targetSenderJid(), ownJids());
+        // Also try LID/PN alternates of the recorded prompt sender.
+        List<String> expanded = new ArrayList<>(candidates);
+        for (String candidate : candidates) {
+            identityManager.pnForLid(candidate)
+                .ifPresent(pn -> { if (!expanded.contains(pn)) expanded.add(pn); });
+            identityManager.lidForPn(candidate)
+                .ifPresent(lid -> { if (!expanded.contains(lid)) expanded.add(lid); });
+        }
+        byte[] secret = null;
+        String secretSender = null;
+        if (msmsg.targetMessageId() != null) {
+            for (String candidate : expanded) {
+                var record = messageSecrets.find(chatJid, candidate,
+                    msmsg.targetMessageId());
+                if (record.isPresent() && record.get().hasSecret()) {
+                    secret = record.get().secret();
+                    secretSender = record.get().senderJid();
+                    break;
+                }
+            }
+        }
+        if (secret == null) {
+            LOG.warn("Bot chunk {} for prompt {} dropped: message secret missing",
+                msmsg.stanzaId(), msmsg.targetMessageId());
+            try {
+                listener.onUndecryptable(new RetryManager.UndecryptableMessage(
+                    chatJid, msmsg.botJid(), msmsg.stanzaId(),
+                    parseTimestamp(stanza), false, null, false,
+                    "missing bot message secret"));
+            } catch (Throwable t) {
+                LOG.warn("listener.onUndecryptable threw", t);
+            }
+            return;
+        }
+        List<String> keyIds = new ArrayList<>();
+        keyIds.add(msmsg.keyMessageId());
+        if (!keyIds.contains(msmsg.stanzaId())) keyIds.add(msmsg.stanzaId());
+        if (msmsg.targetMessageId() != null
+                && !keyIds.contains(msmsg.targetMessageId())) {
+            keyIds.add(msmsg.targetMessageId());
+        }
+        List<String> senders = new ArrayList<>(expanded);
+        if (secretSender != null && !senders.contains(secretSender)) {
+            senders.add(0, secretSender);
+        }
+        Wa.Message decrypted = null;
+        Exception failure = null;
+        outer:
+        for (String keyId : keyIds) {
+            for (String sender : senders) {
+                try {
+                    decrypted = BotMessages.decryptMsmsg(secret, keyId, sender,
+                        msmsg.botJid(), msmsg.envelope());
+                    break outer;
+                } catch (Exception e) {
+                    failure = e;
+                }
+            }
+        }
+        if (decrypted == null) {
+            LOG.warn("Bot chunk {} decrypt failed: {}",
+                msmsg.stanzaId(), failure == null ? "unknown" : failure.getMessage());
+            try {
+                listener.onUndecryptable(new RetryManager.UndecryptableMessage(
+                    chatJid, msmsg.botJid(), msmsg.stanzaId(),
+                    parseTimestamp(stanza), false, null, false,
+                    "msmsg decrypt failed"));
+            } catch (Throwable t) {
+                LOG.warn("listener.onUndecryptable threw", t);
+            }
+            return;
+        }
+        BotMessages.Chunk chunk = botChunkAssembler.assemble(msmsg, decrypted);
+        boolean group = chatJid != null && chatJid.endsWith("@g.us");
+        long timestamp = msmsg.senderTimestampMs() > 0
+            ? msmsg.senderTimestampMs() / 1000L : parseTimestamp(stanza);
+        MessageReceiver.Decoded decoded = new MessageReceiver.Decoded(
+            msmsg.botJid(), group ? chatJid : null,
+            msmsg.firstChunkMessageId(), "msmsg", chunk.message(),
+            chunk.assembledText(), null, timestamp);
+        try { listener.onBotChunk(chunk); }
+        catch (Throwable t) { LOG.warn("listener.onBotChunk threw", t); }
+        processDecoded(stanza, decoded, false);
     }
 
     private static String inboundChatJid(BinaryNode message) {

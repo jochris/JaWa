@@ -1,5 +1,6 @@
 package id.jawa.client;
 
+import id.jawa.feature.bot.RichMessage;
 import id.jawa.feature.history.HistorySyncManager;
 import id.jawa.feature.messaging.DecryptedAddon;
 import id.jawa.feature.messaging.MessageEncoder;
@@ -126,6 +127,42 @@ public final class MessagingService {
      * @param selectableCount Maximum number of answers a respondent can select (1 for single choice)
      * @return CompletableFuture resolving to sent message ID
      */
+
+    /** Sends an AI rich response message. */
+    public CompletableFuture<String> sendRichResponse(
+            String chatJid, List<RichMessage.Submessage> submessages) {
+        return client.sendRichResponse(chatJid, submessages);
+    }
+
+    /** Sends a rich message with a unified-response JSON payload. */
+    public CompletableFuture<String> sendRichUnified(
+            String chatJid, String json, List<RichMessage.Submessage> fallback) {
+        return client.sendRichUnified(chatJid, json, fallback);
+    }
+
+    /** Prompts a bot JID directly; replies stream via onBotChunk. */
+    public CompletableFuture<String> sendBotPrompt(
+            String botJid, String personaId, String text) {
+        return client.sendBotPrompt(botJid, personaId, text);
+    }
+
+    /** Prompts Meta AI with discovery and fallback identity. */
+    public CompletableFuture<String> sendMetaAiPrompt(String text) {
+        return client.sendMetaAiPrompt(text);
+    }
+
+    /** Invokes a bot inline in a group via mention plus sidecar. */
+    public CompletableFuture<String> invokeBotInGroup(
+            String groupJid, String botJid, String personaId, String text) {
+        return client.invokeBotInGroup(groupJid, botJid, personaId, text);
+    }
+
+    /** Edits a message with arbitrary content, including rich. */
+    public CompletableFuture<String> sendEdit(
+            String chatJid, String targetMsgId, Wa.Message newContent) {
+        return client.sendEdit(chatJid, targetMsgId, newContent);
+    }
+
     public CompletableFuture<String> sendPoll(String chatJid, String title, List<String> options, int selectableCount) {
         return client.sendPoll(chatJid, title, options, selectableCount);
     }

@@ -1,6 +1,7 @@
 package id.jawa.feature.messaging;
 
 import com.google.protobuf.ByteString;
+import id.jawa.feature.bot.RichMessage;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.crypto.Bytes;
 
@@ -218,6 +219,18 @@ public final class MessageEncoder {
             .setContextInfo(ctx.build())
             .build();
         return Wa.Message.newBuilder().setExtendedTextMessage(extended).build();
+    }
+
+    /** AI rich response message from ordered submessages. */
+    public static Wa.Message richResponseMessage(
+            List<RichMessage.Submessage> submessages) {
+        return RichMessage.build(submessages);
+    }
+
+    /** Rich message with a unified-response JSON payload. */
+    public static Wa.Message richUnifiedMessage(
+            String json, List<RichMessage.Submessage> fallback) {
+        return RichMessage.buildUnified(json, fallback);
     }
 
     private static ByteString bs(byte[] b) {

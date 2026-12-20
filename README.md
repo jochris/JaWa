@@ -116,6 +116,7 @@ JaWaClient client = new JaWaClient(store)
 | `.autoHistorySyncDownload(boolean)` | `true` | Downloads, decodes, and extracts history-sync chunks pushed by the primary phone. |
 | `.passkeyAssertionSigner(AssertionSigner)` | `null` | WebAuthn assertion signer for Shortcake passkey-gated linking; the assertion must come from the account owner's authenticator. |
 | `.autoPasskeyConfirmation(boolean)` | `true` | Auto-confirms Shortcake linking when a pairing handoff proof skips the code-matching UX. |
+| `.sendReportingTokens(boolean)` | `true` | Stamps reporting tokens on eligible outgoing messages; required for delivery in groups containing Meta AI. |
 
 ---
 
@@ -1420,7 +1421,43 @@ public class ProfilePictureExample {
 ---
 
 <a id="sec-27"></a><a id="bot-discovery"></a>
-### 27. Meta AI Bot Discovery
+### 27. Meta AI Bot, Rich Messages & Reporting Tokens
+
+Topic examples live in `examples/id/jawa/`, one file per topic:
+`Basic`, `Client`, `Group`, `Interactive`, `Media`, `Message`, `Pair`,
+and `QuoteReaction`. Run one with
+`mvn test-compile exec:java -Dexec.mainClass=id.jawa.Pair`.
+
+Prompt Meta AI directly, or invoke it inline in a group. Replies stream
+back as decrypted `msmsg` chunks through `onBotChunk` (and `onMessage`):
+
+```java
+client.messages().sendMetaAiPrompt("Halo, siapa kamu?");
+client.messages().invokeBotInGroup(groupJid,
+    BotMessages.META_AI_JID, BotMessages.META_AI_PERSONA,
+    "jelaskan JaWa singkat");
+
+// In your Listener:
+@Override public void onBotChunk(BotMessages.Chunk chunk) {
+    System.out.println(chunk.assembledText());
+    if (chunk.finalChunk()) System.out.println("(done)");
+}
+```
+
+Send AI rich response messages (text, code, table, images, latex, maps,
+unified JSON) to any chat, and read them back via `decoded.richResponse()`:
+
+```java
+client.messages().sendRichResponse(chatJid, List.of(
+    RichMessage.Submessage.text("Rich **hello**"),
+    RichMessage.Submessage.code("java", "System.out.println(\"JaWa\");"),
+    RichMessage.Submessage.table("Plan",
+        List.of(List.of("Name", "Limit"), List.of("Basic", "5000")), true)));
+```
+
+Eligible outgoing messages carry a reporting token by default
+(`.sendReportingTokens(false)` to opt out); groups containing Meta AI
+drop ordinary messages without one.
 
 Discover WhatsApp AI personas and bot accounts registered on the server:
 

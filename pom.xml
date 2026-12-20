@@ -38,7 +38,7 @@
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <exec.mainClass>id.jawa.SimpleBot</exec.mainClass>
+        <exec.mainClass>id.jawa.Basic</exec.mainClass>
         <!-- Dependency Versions -->
         <bouncycastle.version>1.87</bouncycastle.version>
         <signal.version>2.8.1</signal.version>
