@@ -39,7 +39,7 @@ public final class WaConstants {
     public static final byte[] ADV_HOSTED_ACCOUNT_SIG_PREFIX = new byte[] { 6, 5 };
     public static final byte[] ADV_HOSTED_DEVICE_SIG_PREFIX  = new byte[] { 6, 6 };
 
-    public static final int[] WA_VERSION = new int[] { 2, 3000, 1051067427 };
+    public static final int[] WA_VERSION = new int[] { 2, 3000, 1060065557 };
 
     private static final Pattern CLIENT_REVISION_PATTERN =
         Pattern.compile("client_revision[\\\\\"\\s]*:[\\\\\"\\s]*(\\d+)");
