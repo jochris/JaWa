@@ -116,6 +116,20 @@ public final class SqliteAuthStore implements AuthStore, IdentityStore, MessageS
                 );
             """);
             stmt.executeUpdate("""
+                CREATE TABLE IF NOT EXISTS appstate_collections (
+                    name TEXT PRIMARY KEY,
+                    version INTEGER NOT NULL,
+                    hash BLOB NOT NULL,
+                    mutations TEXT NOT NULL
+                );
+            """);
+            stmt.executeUpdate("""
+                CREATE TABLE IF NOT EXISTS appstate_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT
+                );
+            """);
+            stmt.executeUpdate("""
                 CREATE TABLE IF NOT EXISTS privacy_tokens (
                     jid TEXT PRIMARY KEY,
                     token BLOB NOT NULL,
@@ -347,6 +361,67 @@ public final class SqliteAuthStore implements AuthStore, IdentityStore, MessageS
         }
     }
 
+
+    /** Returns {version, hashBase64Url, mutationsText} or null when never synced. */
+    public synchronized String[] loadAppStateCollectionRaw(String name) throws IOException {
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                 "SELECT version, hash, mutations FROM appstate_collections WHERE name = ?")) {
+            pstmt.setString(1, name);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                if (!rs.next()) return null;
+                return new String[] {
+                    Long.toString(rs.getLong("version")),
+                    java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(rs.getBytes("hash")),
+                    rs.getString("mutations")
+                };
+            }
+        } catch (SQLException e) {
+            throw new IOException("Failed to read app-state collection from SQLite: " + jdbcUrl, e);
+        }
+    }
+
+    public synchronized void saveAppStateCollectionRaw(String name, long version, byte[] hash, String mutations) {
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                 "INSERT INTO appstate_collections (name, version, hash, mutations) VALUES (?, ?, ?, ?) "
+                 + "ON CONFLICT(name) DO UPDATE SET version = excluded.version, hash = excluded.hash, "
+                 + "mutations = excluded.mutations")) {
+            pstmt.setString(1, name);
+            pstmt.setLong(2, version);
+            pstmt.setBytes(3, hash);
+            pstmt.setString(4, mutations);
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            throw new IllegalStateException("Failed to save app-state collection " + name + " to SQLite", e);
+        }
+    }
+
+    public synchronized String getAppStateMeta(String key) {
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                 "SELECT value FROM appstate_meta WHERE key = ?")) {
+            pstmt.setString(1, key);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                return rs.next() ? rs.getString("value") : null;
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("Failed to read app-state meta " + key + " from SQLite", e);
+        }
+    }
+
+    public synchronized void putAppStateMeta(String key, String value) {
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                 "INSERT INTO appstate_meta (key, value) VALUES (?, ?) "
+                 + "ON CONFLICT(key) DO UPDATE SET value = excluded.value")) {
+            pstmt.setString(1, key);
+            pstmt.setString(2, value);
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            throw new IllegalStateException("Failed to save app-state meta " + key + " to SQLite", e);
+        }
+    }
 
     @Override public synchronized List<LidMapping> loadLidMappings() throws IOException {
         List<LidMapping> out = new ArrayList<>();

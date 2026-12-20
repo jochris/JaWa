@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Objects;
 
 public final class MessageSender {
@@ -49,6 +50,7 @@ public final class MessageSender {
 
         List<BinaryNode> participants = new ArrayList<>();
         Map<SignalProtocolAddress, Integer> typeMap = new HashMap<>();
+        List<String> failedRecipients = new ArrayList<>();
         boolean includeDeviceIdentity = false;
 
         for (String dj : deviceJids) {
@@ -83,6 +85,7 @@ public final class MessageSender {
                     List.of(enc));
                 participants.add(to);
             } catch (UntrustedIdentityException e) {
+                failedRecipients.add(dj);
                 LOG.warn("Encrypt failed for {}: {}", dj, e.toString());
             }
         }
@@ -111,7 +114,7 @@ public final class MessageSender {
         }
         BinaryNode stanza = new BinaryNode("message", attrs, outer);
 
-        return new Result(stanza, typeMap);
+        return new Result(stanza, typeMap, List.copyOf(failedRecipients));
     }
 
     public static Result buildDualIdentityStanza(JaWaProtocolStore store,
@@ -153,6 +156,7 @@ public final class MessageSender {
 
         List<BinaryNode> participants = new ArrayList<>();
         Map<SignalProtocolAddress, Integer> typeMap = new HashMap<>();
+        List<String> failedRecipients = new ArrayList<>();
         boolean includeDeviceIdentity = false;
 
         for (int i = 0; i < wireDeviceJids.size(); i++) {
@@ -198,6 +202,7 @@ public final class MessageSender {
                     List.of(enc));
                 participants.add(to);
             } catch (UntrustedIdentityException e) {
+                failedRecipients.add(wireJid);
                 LOG.warn("Encrypt failed for {} (enc={}): {}", wireJid, encJid, e.toString());
             }
         }
@@ -228,7 +233,121 @@ public final class MessageSender {
         }
         BinaryNode stanza = new BinaryNode("message", attrs, outer);
 
-        return new Result(stanza, typeMap);
+        return new Result(stanza, typeMap, List.copyOf(failedRecipients));
+    }
+
+
+    /**
+     * Re-encrypts one message for the single device that asked for a retry.
+     * The stanza carries exactly one bare {@code enc} node (never a
+     * participants fan-out as well, which the server rejects with 479),
+     * tagged with the retry {@code count}.
+     *
+     * @param toJid stanza destination: group JID, or the requester device
+     * @param requesterDeviceJid device that failed to decrypt
+     * @param encryptionJid identity form the Signal session is keyed by
+     *        (may differ from the wire form across LID/PN)
+     */
+    public static Result buildRetryStanza(JaWaProtocolStore store,
+                                          AuthCreds creds,
+                                          String msgId,
+                                          String toJid,
+                                          String requesterDeviceJid,
+                                          String encryptionJid,
+                                          String participantJid,
+                                          String recipientJid,
+                                          int retryCount,
+                                          long timestampSeconds,
+                                          Wa.Message message) {
+        Objects.requireNonNull(store);
+        Objects.requireNonNull(creds);
+        Objects.requireNonNull(message);
+        Jid encJid = Jid.parse(encryptionJid != null ? encryptionJid : requesterDeviceJid);
+        if (encJid == null) {
+            throw new IllegalStateException("invalid retry requester JID: " + requesterDeviceJid);
+        }
+        SignalProtocolAddress addr = SessionBootstrap.addressFor(encJid);
+        CiphertextMessage ct;
+        try {
+            ct = new SessionCipher(store, addr).encrypt(MessageEncoder.encode(message));
+        } catch (UntrustedIdentityException e) {
+            throw new IllegalStateException("retry encrypt failed for " + requesterDeviceJid, e);
+        }
+        String type = ct.getType() == CiphertextMessage.PREKEY_TYPE ? "pkmsg" : "msg";
+        Map<String, String> encAttrs = new LinkedHashMap<>();
+        encAttrs.put("v", "2");
+        encAttrs.put("type", type);
+        encAttrs.put("count", Integer.toString(Math.max(1, retryCount)));
+        String mediaType = GroupSender.getMediaTypeFromMessage(message);
+        if (mediaType != null && !mediaType.isEmpty()) {
+            encAttrs.put("mediatype", mediaType);
+        }
+        List<BinaryNode> outer = new ArrayList<>();
+        outer.add(new BinaryNode("enc", encAttrs, ct.serialize()));
+        if ("pkmsg".equals(type) && creds.account != null) {
+            outer.add(new BinaryNode("device-identity", Map.of(),
+                encodeDeviceIdentityForSend(creds.account)));
+        }
+        BinaryNode biz = BizNode.buildIfNeeded(message);
+        if (biz != null) outer.add(biz);
+
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put("to", toJid);
+        attrs.put("id", msgId);
+        attrs.put("type", "text");
+        if (timestampSeconds > 0) attrs.put("t", Long.toString(timestampSeconds));
+        if (!toJid.endsWith("@g.us")) attrs.put("device_fanout", "false");
+        if (participantJid != null && !participantJid.isBlank()) {
+            attrs.put("participant", participantJid);
+        }
+        if (recipientJid != null && !recipientJid.isBlank()) {
+            attrs.put("recipient", recipientJid);
+        }
+        if (toJid.endsWith("@lid")) attrs.put("addressing_mode", "lid");
+        BinaryNode stanza = new BinaryNode("message", attrs, outer);
+        return new Result(stanza, Map.of(addr, ct.getType()), List.of());
+    }
+
+    /**
+     * Builds a peer message to the account's primary device (protocol
+     * operations such as placeholder resend requests): one {@code enc} node
+     * encrypted for the primary identity, {@code category="peer"}.
+     */
+    public static Result buildPeerStanza(JaWaProtocolStore store,
+                                         AuthCreds creds,
+                                         String msgId,
+                                         String ownBareJid,
+                                         String encryptionJid,
+                                         Wa.Message message) {
+        Objects.requireNonNull(store);
+        Objects.requireNonNull(creds);
+        Objects.requireNonNull(message);
+        Jid encJid = Jid.parse(encryptionJid != null ? encryptionJid : ownBareJid);
+        if (encJid == null) {
+            throw new IllegalStateException("invalid own JID: " + ownBareJid);
+        }
+        SignalProtocolAddress addr = SessionBootstrap.addressFor(encJid);
+        CiphertextMessage ct;
+        try {
+            ct = new SessionCipher(store, addr).encrypt(MessageEncoder.encode(message));
+        } catch (UntrustedIdentityException e) {
+            throw new IllegalStateException("peer encrypt failed for " + ownBareJid, e);
+        }
+        String type = ct.getType() == CiphertextMessage.PREKEY_TYPE ? "pkmsg" : "msg";
+        List<BinaryNode> outer = new ArrayList<>();
+        outer.add(new BinaryNode("meta", Map.of("appdata", "default"), null));
+        outer.add(new BinaryNode("enc", Map.of("v", "2", "type", type), ct.serialize()));
+        if ("pkmsg".equals(type) && creds.account != null) {
+            outer.add(new BinaryNode("device-identity", Map.of(),
+                encodeDeviceIdentityForSend(creds.account)));
+        }
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put("to", ownBareJid);
+        attrs.put("id", msgId);
+        attrs.put("type", "text");
+        attrs.put("category", "peer");
+        BinaryNode stanza = new BinaryNode("message", attrs, outer);
+        return new Result(stanza, Map.of(addr, ct.getType()), List.of());
     }
 
     static byte[] encodeDeviceIdentityForSend(byte[] fullAccountBytes) {
@@ -245,5 +364,10 @@ public final class MessageSender {
         }
     }
 
-    public record Result(BinaryNode stanza, Map<SignalProtocolAddress, Integer> ciphertextTypes) {}
+    public record Result(BinaryNode stanza, Map<SignalProtocolAddress, Integer> ciphertextTypes,
+                         List<String> failedRecipients) {
+        public Result(BinaryNode stanza, Map<SignalProtocolAddress, Integer> ciphertextTypes) {
+            this(stanza, ciphertextTypes, List.of());
+        }
+    }
 }

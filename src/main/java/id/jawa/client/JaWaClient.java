@@ -41,9 +41,11 @@ import id.jawa.domain.store.InMemorySenderKeyStore;
 import id.jawa.domain.store.InMemorySignalKeyStore;
 import id.jawa.domain.store.SignalKeyStore;
 import id.jawa.domain.store.SqliteAuthStore;
+import id.jawa.feature.appstate.AppStateActions;
 import id.jawa.feature.appstate.AppStateKey;
+import id.jawa.feature.appstate.AppStateManager;
 import id.jawa.feature.appstate.AppStateProcessor;
-import id.jawa.feature.appstate.AppStateSyncQuery;
+import id.jawa.feature.appstate.AppStateStateStore;
 import id.jawa.feature.appstate.FileAppStateKeyStorage;
 import id.jawa.feature.appstate.PatchName;
 import id.jawa.feature.identity.IdentityManager;
@@ -61,6 +63,8 @@ import id.jawa.feature.messaging.MessageSecretManager;
 import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.feature.messaging.MessageReceiver;
 import id.jawa.feature.messaging.MessageSender;
+import id.jawa.feature.messaging.RetryManager;
+import id.jawa.feature.messaging.SentMessageCache;
 import id.jawa.feature.messaging.UsyncQuery;
 import id.jawa.feature.pairing.ClientPayloadBuilder;
 import id.jawa.feature.pairing.PairingCodeHandler;
@@ -213,6 +217,22 @@ public final class JaWaClient implements AutoCloseable {
         default void onReceipt(Receipt receipt) {}
 
         /**
+         * Called when a message arrives as an unavailable placeholder with
+         * no ciphertext. Recoverable placeholders are requested from the
+         * primary phone automatically and later arrive through
+         * {@link #onMessage} with the same message id.
+         */
+        default void onUnavailable(RetryManager.UnavailableMessage unavailable) {}
+
+        /**
+         * Called when an inbound message cannot be decrypted. JaWa sends
+         * retry receipts (and, when eligible, a placeholder resend request)
+         * automatically; a successful resend arrives through
+         * {@link #onMessage}.
+         */
+        default void onUndecryptable(RetryManager.UndecryptableMessage undecryptable) {}
+
+        /**
          * Called when app state synchronization keys are received.
          *
          * @param count Number of app state keys downloaded
@@ -273,6 +293,7 @@ public final class JaWaClient implements AutoCloseable {
     private FileSenderKeyStorage senderKeyStorage;
     private FileAppStateKeyStorage appStateKeyStorage;
     private AppStateProcessor appStateProcessor;
+    private AppStateManager appStateManager;
     private JaWaProtocolStore protocolStore;
     private PairingCodeHandler pairCodeHandler;
     private ScheduledExecutorService keepalive;
@@ -297,6 +318,24 @@ public final class JaWaClient implements AutoCloseable {
     private boolean autoEphemeral = true;
     private boolean autoIgnoreOfflineMessages = true;
     private int offlineMessageGracePeriodSec = 2;
+    private boolean autoRetryResend = true;
+    private boolean autoPlaceholderResend = true;
+    private int maxIncomingRetryRequests = 10;
+    private long placeholderResendMaxAgeDays = 14;
+    private long placeholderResendDelaySeconds = 5;
+    private volatile RetryManager.MessageLookup messageRetryLookup;
+    private final SentMessageCache sentMessageCache = new SentMessageCache();
+    private final RetryManager.PendingSenderKeyMessages pendingSenderKeyMessages =
+        new RetryManager.PendingSenderKeyMessages();
+    private final ConcurrentMap<String, Integer> incomingRetryCounters =
+        new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Long> sessionRecreateHistory =
+        new ConcurrentHashMap<>();
+    private final Set<String> placeholderRequestsInFlight =
+        ConcurrentHashMap.newKeySet();
+    private final ConcurrentMap<String, java.util.concurrent.ScheduledFuture<?>>
+        placeholderScheduled = new ConcurrentHashMap<>();
+    private volatile ScheduledExecutorService retryScheduler;
     private volatile long connectedAtEpochSec = 0;
     private final ConcurrentHashMap<String, Integer>
         chatEphemeralTimers = new ConcurrentHashMap<>();
@@ -682,6 +721,64 @@ public final class JaWaClient implements AutoCloseable {
         return this;
     }
 
+    /** Enables or disables automatic resend when a device asks for a retry. */
+    public JaWaClient autoRetryResend(boolean enabled) {
+        this.autoRetryResend = enabled;
+        return this;
+    }
+
+    public boolean autoRetryResend() { return autoRetryResend; }
+
+    /**
+     * Enables or disables asking the primary phone for a copy of
+     * unavailable or undecryptable messages.
+     */
+    public JaWaClient autoPlaceholderResend(boolean enabled) {
+        this.autoPlaceholderResend = enabled;
+        return this;
+    }
+
+    public boolean autoPlaceholderResend() { return autoPlaceholderResend; }
+
+    /** Maximum resends answered per requesting device and message id. */
+    public JaWaClient maxIncomingRetryRequests(int max) {
+        this.maxIncomingRetryRequests = Math.max(0, max);
+        return this;
+    }
+
+    public int maxIncomingRetryRequests() { return maxIncomingRetryRequests; }
+
+    /** Oldest placeholder age, in days, worth requesting from the phone. */
+    public JaWaClient placeholderResendMaxAgeDays(long days) {
+        this.placeholderResendMaxAgeDays = Math.max(0, days);
+        return this;
+    }
+
+    public long placeholderResendMaxAgeDays() { return placeholderResendMaxAgeDays; }
+
+    /**
+     * Delay before asking the phone for an undecryptable message, giving
+     * the sender's retry resend a chance to arrive first.
+     */
+    public JaWaClient placeholderResendDelaySeconds(long seconds) {
+        this.placeholderResendDelaySeconds = Math.max(0, seconds);
+        return this;
+    }
+
+    public long placeholderResendDelaySeconds() { return placeholderResendDelaySeconds; }
+
+    /**
+     * Sets the application fallback used to find originally sent messages
+     * for retry receipts when they have left the recent-sent cache.
+     */
+    public JaWaClient messageRetryLookup(RetryManager.MessageLookup lookup) {
+        this.messageRetryLookup = lookup;
+        return this;
+    }
+
+    /** Recent sent-message cache backing automatic retry resends. */
+    public SentMessageCache sentMessageCache() { return sentMessageCache; }
+
     /**
      * Returns the epoch timestamp seconds when the current connection established.
      *
@@ -901,6 +998,8 @@ public final class JaWaClient implements AutoCloseable {
             signalStore        = new InMemorySignalKeyStore(preKeyStorage);
             senderKeyStore     = new InMemorySenderKeyStore(senderKeyStorage);
             appStateProcessor  = new AppStateProcessor(appStateKeyStorage);
+            appStateManager    = new AppStateManager(appStateKeyStorage, appStateProcessor,
+                new AppStateStateStore(sqliteStore), this::sendIqAsync, this::newIqId);
         } else if (signalDir != null && sessionStorage == null) {
             sessionStorage     = new FileSessionStorage(signalDir.resolve("sessions"));
             preKeyStorage      = new FilePreKeyStorage(signalDir.resolve("prekeys"));
@@ -909,6 +1008,9 @@ public final class JaWaClient implements AutoCloseable {
             signalStore        = new InMemorySignalKeyStore(preKeyStorage);
             senderKeyStore     = new InMemorySenderKeyStore(senderKeyStorage);
             appStateProcessor  = new AppStateProcessor(appStateKeyStorage);
+            appStateManager    = new AppStateManager(appStateKeyStorage, appStateProcessor,
+                new AppStateStateStore(signalDir.resolve("appstate-state")),
+                this::sendIqAsync, this::newIqId);
         }
         protocolStore = new JaWaProtocolStore(creds, sessionStorage);
 
@@ -1018,7 +1120,8 @@ public final class JaWaClient implements AutoCloseable {
             byte[] id = k.getKeyId().getKeyId().toByteArray();
             byte[] data = k.getKeyData().getKeyData().toByteArray();
             if (data.length != 32) continue;
-            appStateKeyStorage.put(new AppStateKey(id, data));
+            long ts = k.getKeyData().getTimestamp();
+            appStateKeyStorage.put(new AppStateKey(id, data), ts > 0 ? ts : System.currentTimeMillis());
             count++;
         }
         if (count > 0) {
@@ -1028,44 +1131,36 @@ public final class JaWaClient implements AutoCloseable {
         }
     }
 
+    /**
+     * Syncs one app-state collection with full MAC validation (mutation,
+     * patch, and snapshot MACs plus the LtHash transition) into the persisted
+     * collection state. {@code fromVersion} is kept for compatibility; the
+     * stored state version decides where sync resumes.
+     */
     public CompletableFuture<List<AppStateProcessor.Mutation>>
             requestAppStateSync(PatchName name, long fromVersion) {
-        if (appStateProcessor == null) {
+        if (appStateManager == null) {
             return CompletableFuture.failedFuture(
                 new IllegalStateException("signalDir not set: app-state sync requires persistent storage"));
         }
-        String iqId = newIqId();
-        BinaryNode iq = fromVersion < 0
-            ? AppStateSyncQuery.buildSnapshotRequest(iqId, name)
-            : AppStateSyncQuery.buildPatchRequest(iqId, name, fromVersion);
-        LOG.debug("Sent app-state sync IQ id={} name={} from={}", iqId, name.wire, fromVersion);
-        return sendIqAsync(iq).thenApply(resp -> {
-            if ("error".equals(resp.attr("type"))) {
-                LOG.warn("App-state sync rejected: {}", resp);
-                return List.<AppStateProcessor.Mutation>of();
-            }
-            AppStateSyncQuery.PatchList list =
-                AppStateSyncQuery.parseResponse(resp);
-            if (list == null) return List.<AppStateProcessor.Mutation>of();
-
-            List<AppStateProcessor.Mutation> all = new ArrayList<>();
-            if (list.snapshot() != null) {
-                all.addAll(appStateProcessor.decodeSnapshot(list.snapshot(), false));
-            }
-            for (Wa.SyncdPatch p : list.patches()) {
-                all.addAll(appStateProcessor.decodePatch(p, false));
-            }
-            LOG.info("App-state sync {}: {} snapshot record(s) + {} patch(es) -> {} mutation(s) decoded",
-                name.wire,
-                list.snapshot() == null ? 0 : list.snapshot().getRecordsCount(),
-                list.patches().size(),
-                all.size());
+        return appStateManager.sync(name).thenApply(all -> {
+            LOG.info("App-state sync {}: {} mutation(s) decoded and MAC-validated",
+                name.wire, all.size());
             if (!all.isEmpty()) {
                 try { listener.onAppStateMutations(name, all); }
                 catch (Throwable t) { LOG.warn("listener.onAppStateMutations threw", t); }
             }
             return all;
         });
+    }
+
+    /** Writes one app-state mutation patch (syncs first, retries once on conflict). */
+    public CompletableFuture<BinaryNode> writeAppState(AppStateActions.Pending pending) {
+        if (appStateManager == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalStateException("signalDir not set: app-state write requires persistent storage"));
+        }
+        return appStateManager.write(List.of(pending));
     }
 
     private void handleFailure(BinaryNode node) {
@@ -1643,38 +1738,50 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     public CompletableFuture<BinaryNode> pinChat(String chatJid, boolean pin) {
-        String iqId = newIqId();
-        BinaryNode item = new BinaryNode("pin", Map.of("jid", chatJid, "action", pin ? "pin" : "unpin"), null);
-        BinaryNode iq = new BinaryNode("iq",
-            Map.of("to", Jid.SERVER_WHATSAPP, "type", "set", "xmlns", "action", "id", iqId),
-            List.of(item));
-        return sendIqAsync(iq);
+        return writeAppState(AppStateActions.pin(chatJid, pin));
     }
 
     public CompletableFuture<BinaryNode> archiveChat(String chatJid, boolean archive) {
-        String iqId = newIqId();
-        BinaryNode item = new BinaryNode("archive", Map.of("jid", chatJid, "action", archive ? "archive" : "unarchive"), null);
-        BinaryNode iq = new BinaryNode("iq",
-            Map.of("to", Jid.SERVER_WHATSAPP, "type", "set", "xmlns", "action", "id", iqId),
-            List.of(item));
-        return sendIqAsync(iq);
+        return archiveChat(chatJid, archive, 0);
     }
 
+    /** {@code lastMessageTimestampSec} is the chat's last message time (seconds), if known. */
+    public CompletableFuture<BinaryNode> archiveChat(String chatJid, boolean archive,
+                                                     long lastMessageTimestampSec) {
+        return writeAppState(AppStateActions.archive(chatJid, archive, lastMessageTimestampSec));
+    }
+
+    /** {@code durationSeconds} 0 unmutes, -1 mutes forever, otherwise mute length in seconds. */
     public CompletableFuture<BinaryNode> muteChat(String chatJid, long durationSeconds) {
-        String iqId = newIqId();
-        Map<String, String> attrs = new HashMap<>();
-        attrs.put("jid", chatJid);
-        if (durationSeconds > 0) {
-            attrs.put("type", "set");
-            attrs.put("time", String.valueOf(durationSeconds));
-        } else {
-            attrs.put("type", "delete");
-        }
-        BinaryNode item = new BinaryNode("mute", attrs, null);
-        BinaryNode iq = new BinaryNode("iq",
-            Map.of("to", Jid.SERVER_WHATSAPP, "type", "set", "xmlns", "action", "id", iqId),
-            List.of(item));
-        return sendIqAsync(iq);
+        long muteEndMs = durationSeconds == 0 ? 0
+            : durationSeconds < 0 ? System.currentTimeMillis() + 365L * 24 * 3600 * 1000
+            : System.currentTimeMillis() + durationSeconds * 1000;
+        return writeAppState(AppStateActions.mute(chatJid, muteEndMs));
+    }
+
+    public CompletableFuture<BinaryNode> markChatAsRead(String chatJid, boolean read) {
+        return markChatAsRead(chatJid, read, 0);
+    }
+
+    public CompletableFuture<BinaryNode> markChatAsRead(String chatJid, boolean read,
+                                                        long lastMessageTimestampSec) {
+        return writeAppState(AppStateActions.markChatAsRead(chatJid, read, lastMessageTimestampSec));
+    }
+
+    public CompletableFuture<BinaryNode> saveContact(String chatJid, String fullName, String firstName) {
+        return writeAppState(AppStateActions.saveContact(chatJid, fullName, firstName));
+    }
+
+    public CompletableFuture<BinaryNode> removeContact(String chatJid) {
+        return writeAppState(AppStateActions.removeContact(chatJid));
+    }
+
+    public CompletableFuture<BinaryNode> editLabel(String labelId, String name, int color, boolean deleted) {
+        return writeAppState(AppStateActions.editLabel(labelId, name, color, deleted));
+    }
+
+    public CompletableFuture<BinaryNode> labelChat(String labelId, String chatJid, boolean labeled) {
+        return writeAppState(AppStateActions.labelChat(labelId, chatJid, labeled));
     }
 
     public CompletableFuture<BinaryNode> starMessage(String chatJid, String msgId, boolean star) {
@@ -1785,6 +1892,13 @@ public final class JaWaClient implements AutoCloseable {
                         pendingDmRecipients.put(msgId, toUser);
                     }
                     send(result.stanza());
+                    sentMessageCache.put(toUser, msgId, outboundMsg);
+                    if (!result.failedRecipients().isEmpty()) {
+                        LOG.warn("DM {} could not be encrypted for {} device(s) {}; "
+                                + "they can recover via retry receipt",
+                            msgId, result.failedRecipients().size(),
+                            result.failedRecipients());
+                    }
                     messageSecrets.captureOwn(toUser, ownJids(), msgId,
                         outboundMsg, System.currentTimeMillis() / 1000L);
                     issuePrivacyTokenAfterDm(toUser, outboundMsg);
@@ -1936,6 +2050,13 @@ public final class JaWaClient implements AutoCloseable {
                             groupPhashMap.put(groupJid, result.phash());
                         }
                         send(result.stanza());
+                        sentMessageCache.put(groupJid, msgId, outboundMsg);
+                        if (!result.failedSkdmRecipients().isEmpty()) {
+                            LOG.warn("Group message {} SKDM could not be encrypted for "
+                                    + "{} device(s) {}; they can recover via retry receipt",
+                                msgId, result.failedSkdmRecipients().size(),
+                                result.failedSkdmRecipients());
+                        }
                         messageSecrets.captureOwn(groupJid, ownJids(), msgId,
                             outboundMsg, System.currentTimeMillis() / 1000L);
                         LOG.info("Sent group message id={} to={} ({} participant device(s), SKDM to {}, phash={})",
@@ -2869,6 +2990,16 @@ public final class JaWaClient implements AutoCloseable {
                 } catch (Throwable t) {
                     LOG.warn("Failed to dispatch onReceipt", t);
                 }
+                if ("retry".equals(node.attr("type")) && autoRetryResend) {
+                    BinaryNode receiptNode = node;
+                    Thread.ofVirtual().name("jawa-retry-resend").start(() -> {
+                        try {
+                            handleRetryReceipt(receiptNode);
+                        } catch (Throwable t) {
+                            LOG.warn("Failed to handle retry receipt", t);
+                        }
+                    });
+                }
             }
             return false;
         }
@@ -2938,83 +3069,248 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     private void handleInboundMessage(BinaryNode message) {
+        Optional<RetryManager.UnavailableKind> unavailable =
+            RetryManager.classifyUnavailable(message);
+        if (unavailable.isPresent()) {
+            handleUnavailableMessage(message, unavailable.get());
+            return;
+        }
         try {
             MessageReceiver.Decoded decoded =
                 MessageReceiver.decode(message, protocolStore, senderKeyStore);
-            if (decoded.encType() != null && decoded.message() != null) {
-                learnIdentityPair(message.attr("from"), message.attr("sender_pn"),
-                    LidMapping.Source.AUTHENTICATED_MESSAGE);
-                learnIdentityPair(message.attr("participant"),
-                    message.attr("participant_pn"),
-                    LidMapping.Source.AUTHENTICATED_MESSAGE);
-            }
-            if (decoded.message() != null) {
-                if (decoded.message().hasProtocolMessage()) {
-                    var proto = decoded.message().getProtocolMessage();
-                    if (proto.getType() == Wa.Message.ProtocolMessage.Type.EPHEMERAL_SETTING) {
-                        String chat = decoded.groupJid() != null ? decoded.groupJid() : decoded.senderJid();
-                        int exp = proto.getEphemeralExpiration();
-                        if (chat != null) {
-                            setChatEphemeralTimer(chat, exp);
-                        }
-                    }
-                } else {
-                    int exp = extractExpiration(decoded.message());
-                    if (exp > 0) {
-                        String chat = decoded.groupJid() != null ? decoded.groupJid() : decoded.senderJid();
-                        if (chat != null) {
-                            setChatEphemeralTimer(chat, exp);
-                        }
-                    }
-                }
-            }
-            if (decoded.message() != null && decoded.msgId() != null) {
-                String chatJid = decoded.chatJid();
-                long ts = decoded.timestamp() > 0 ? decoded.timestamp()
-                    : System.currentTimeMillis() / 1000L;
-                if (isOwnSender(decoded.senderJid())) {
-                    messageSecrets.captureOwn(chatJid, ownJids(),
-                        decoded.msgId(), decoded.message(), ts);
-                } else {
-                    messageSecrets.capture(chatJid, decoded.senderJid(),
-                        decoded.msgId(), decoded.message(), ts);
-                }
-                Wa.Message inner = MessageSecretManager.unwrap(decoded.message());
-                if (inner != null && inner.hasProtocolMessage()
-                        && inner.getProtocolMessage().getType()
-                            == Wa.Message.ProtocolMessage.Type.REVOKE
-                        && inner.getProtocolMessage().hasKey()) {
-                    messageSecrets.deleteMessage(chatJid,
-                        inner.getProtocolMessage().getKey().getId());
-                }
-                Optional<DecryptedAddon> addon = messageSecrets.decryptAddon(
-                    chatJid, decoded.senderJid(), ownJids(), decoded.message());
-                if (addon.isPresent()) {
-                    decoded = decoded.withAddon(addon.get());
-                    if (addon.get().message() != null) {
-                        messageSecrets.capture(chatJid, decoded.senderJid(),
-                            decoded.msgId(), addon.get().message(), ts);
-                    }
-                }
-            }
-            captureAppStateKeysFrom(decoded);
-            sendAck(message);
-            sendDeliveryReceipt(message);
-
-            if (autoIgnoreOfflineMessages && decoded.timestamp() > 0 && connectedAtEpochSec > 0
-                    && decoded.timestamp() < (connectedAtEpochSec - offlineMessageGracePeriodSec)) {
-                LOG.info("Ignored offline message id={} (sent at {}, connected at {})",
-                    decoded.msgId(), decoded.timestamp(), connectedAtEpochSec);
-                return;
-            }
-
-            try { listener.onMessage(decoded); }
-            catch (Throwable t) { LOG.warn("listener.onMessage threw", t); }
+            processDecoded(message, decoded, true);
         } catch (MessageReceiver.DecryptException de) {
             LOG.warn("Decrypt failed for message id={} from={}: {}",
                 message.attr("id"), message.attr("from"), de.getMessage());
             sendAck(message);
-            sendRetryReceipt(message);
+            if (de.senderKeyMissing()) {
+                pendingSenderKeyMessages.put(message);
+            }
+            String chatJid = inboundChatJid(message);
+            String senderJid = inboundSenderJid(message);
+            long timestamp = parseTimestamp(message);
+            try {
+                listener.onUndecryptable(new RetryManager.UndecryptableMessage(
+                    chatJid, senderJid, message.attr("id"), timestamp, false,
+                    null, de.senderKeyMissing(), de.getMessage()));
+            } catch (Throwable t) {
+                LOG.warn("listener.onUndecryptable threw", t);
+            }
+            sendRetryReceipt(message, de.senderKeyMissing());
+            schedulePlaceholderResend(chatJid, senderJid, message.attr("id"),
+                timestamp, isOwnSender(senderJid));
+        }
+    }
+
+    private static String inboundChatJid(BinaryNode message) {
+        String from = message.attr("from");
+        if (from != null && from.endsWith("@g.us")) return from;
+        String recipient = message.attr("recipient");
+        if (recipient != null && !recipient.isBlank()) return recipient;
+        return IdentityManager.bare(from);
+    }
+
+    private static String inboundSenderJid(BinaryNode message) {
+        String participant = message.attr("participant");
+        return participant != null ? participant : message.attr("from");
+    }
+
+    private static long parseTimestamp(BinaryNode message) {
+        String t = message.attr("t");
+        if (t == null) return 0L;
+        try {
+            return Long.parseLong(t);
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+
+    private void handleUnavailableMessage(BinaryNode message,
+                                          RetryManager.UnavailableKind kind) {
+        sendAck(message);
+        String chatJid = inboundChatJid(message);
+        String senderJid = inboundSenderJid(message);
+        String msgId = message.attr("id");
+        long timestamp = parseTimestamp(message);
+        boolean resendRequested = kind.recoverable()
+            && requestPlaceholderResend(chatJid, senderJid, msgId, timestamp,
+                isOwnSender(senderJid));
+        LOG.info("Unavailable message id={} chat={} kind={} resendRequested={}",
+            msgId, chatJid, kind, resendRequested);
+        try {
+            listener.onUnavailable(new RetryManager.UnavailableMessage(
+                chatJid, senderJid, msgId, timestamp, kind, resendRequested));
+            listener.onUndecryptable(new RetryManager.UndecryptableMessage(
+                chatJid, senderJid, msgId, timestamp, true, kind, false,
+                "unavailable placeholder"));
+        } catch (Throwable t) {
+            LOG.warn("listener unavailable callback threw", t);
+        }
+    }
+
+    private void processDecoded(BinaryNode message,
+                                MessageReceiver.Decoded decoded,
+                                boolean ackAndReceipt) {
+        if (decoded.msgId() != null) {
+            cancelPlaceholderResend(decoded.msgId());
+            pendingSenderKeyMessages.remove(decoded.msgId());
+        }
+        if (decoded.encType() != null && decoded.message() != null) {
+            learnIdentityPair(message.attr("from"), message.attr("sender_pn"),
+                LidMapping.Source.AUTHENTICATED_MESSAGE);
+            learnIdentityPair(message.attr("participant"),
+                message.attr("participant_pn"),
+                LidMapping.Source.AUTHENTICATED_MESSAGE);
+        }
+        if (decoded.message() != null) {
+            if (decoded.message().hasProtocolMessage()) {
+                var proto = decoded.message().getProtocolMessage();
+                if (proto.getType() == Wa.Message.ProtocolMessage.Type.EPHEMERAL_SETTING) {
+                    String chat = decoded.groupJid() != null ? decoded.groupJid() : decoded.senderJid();
+                    int exp = proto.getEphemeralExpiration();
+                    if (chat != null) {
+                        setChatEphemeralTimer(chat, exp);
+                    }
+                }
+            } else {
+                int exp = extractExpiration(decoded.message());
+                if (exp > 0) {
+                    String chat = decoded.groupJid() != null ? decoded.groupJid() : decoded.senderJid();
+                    if (chat != null) {
+                        setChatEphemeralTimer(chat, exp);
+                    }
+                }
+            }
+        }
+        if (decoded.message() != null && decoded.msgId() != null) {
+            String chatJid = decoded.chatJid();
+            long ts = decoded.timestamp() > 0 ? decoded.timestamp()
+                : System.currentTimeMillis() / 1000L;
+            if (isOwnSender(decoded.senderJid())) {
+                messageSecrets.captureOwn(chatJid, ownJids(),
+                    decoded.msgId(), decoded.message(), ts);
+            } else {
+                messageSecrets.capture(chatJid, decoded.senderJid(),
+                    decoded.msgId(), decoded.message(), ts);
+            }
+            Wa.Message inner = MessageSecretManager.unwrap(decoded.message());
+            if (inner != null && inner.hasProtocolMessage()
+                    && inner.getProtocolMessage().getType()
+                        == Wa.Message.ProtocolMessage.Type.REVOKE
+                    && inner.getProtocolMessage().hasKey()) {
+                messageSecrets.deleteMessage(chatJid,
+                    inner.getProtocolMessage().getKey().getId());
+                sentMessageCache.remove(chatJid,
+                    inner.getProtocolMessage().getKey().getId());
+            }
+            Optional<DecryptedAddon> addon = messageSecrets.decryptAddon(
+                chatJid, decoded.senderJid(), ownJids(), decoded.message());
+            if (addon.isPresent()) {
+                decoded = decoded.withAddon(addon.get());
+                if (addon.get().message() != null) {
+                    messageSecrets.capture(chatJid, decoded.senderJid(),
+                        decoded.msgId(), addon.get().message(), ts);
+                }
+            }
+        }
+        if (isOwnSender(decoded.senderJid())) {
+            captureAppStateKeysFrom(decoded);
+        }
+        if (ackAndReceipt) {
+            sendAck(message);
+            sendDeliveryReceipt(message);
+        }
+
+        if (handlePlaceholderResponse(decoded)) {
+            return;
+        }
+
+        if (autoIgnoreOfflineMessages && decoded.timestamp() > 0 && connectedAtEpochSec > 0
+                && decoded.timestamp() < (connectedAtEpochSec - offlineMessageGracePeriodSec)) {
+            LOG.info("Ignored offline message id={} (sent at {}, connected at {})",
+                decoded.msgId(), decoded.timestamp(), connectedAtEpochSec);
+            retryPendingSenderKeyMessages(decoded);
+            return;
+        }
+
+        try { listener.onMessage(decoded); }
+        catch (Throwable t) { LOG.warn("listener.onMessage threw", t); }
+        retryPendingSenderKeyMessages(decoded);
+    }
+
+    /**
+     * Dispatches messages recovered from the primary phone. Placeholder
+     * responses are self-only protocol messages: a response from anyone
+     * else is dropped, never surfaced as a forged message.
+     *
+     * @return true when the decoded message was a placeholder response
+     */
+    private boolean handlePlaceholderResponse(MessageReceiver.Decoded decoded) {
+        if (decoded.message() == null || !decoded.message().hasProtocolMessage()) {
+            return false;
+        }
+        var protocol = decoded.message().getProtocolMessage();
+        if (protocol.getType()
+                != Wa.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE) {
+            return false;
+        }
+        if (!isOwnSender(decoded.senderJid())) {
+            LOG.warn("Dropping placeholder resend response from non-own sender {}",
+                decoded.senderJid());
+            return true;
+        }
+        List<MessageReceiver.Decoded> recovered =
+            RetryManager.parsePlaceholderResponse(decoded.message(), decoded.msgId());
+        for (MessageReceiver.Decoded entry : recovered) {
+            cancelPlaceholderResend(entry.msgId());
+            pendingSenderKeyMessages.remove(entry.msgId());
+            long ts = entry.timestamp() > 0 ? entry.timestamp()
+                : System.currentTimeMillis() / 1000L;
+            if (isOwnSender(entry.senderJid())) {
+                messageSecrets.captureOwn(entry.chatJid(), ownJids(),
+                    entry.msgId(), entry.message(), ts);
+            } else {
+                messageSecrets.capture(entry.chatJid(), entry.senderJid(),
+                    entry.msgId(), entry.message(), ts);
+            }
+            Optional<DecryptedAddon> addon = messageSecrets.decryptAddon(
+                entry.chatJid(), entry.senderJid(), ownJids(), entry.message());
+            MessageReceiver.Decoded dispatch = addon.isPresent()
+                ? entry.withAddon(addon.get()) : entry;
+            LOG.info("Recovered unavailable message id={} chat={} via placeholder resend",
+                dispatch.msgId(), dispatch.chatJid());
+            try { listener.onMessage(dispatch); }
+            catch (Throwable t) { LOG.warn("listener.onMessage threw", t); }
+        }
+        return true;
+    }
+
+    /**
+     * After a sender-key distribution message lands, group stanzas that
+     * failed only for a missing sender key are decrypted again locally.
+     */
+    private void retryPendingSenderKeyMessages(MessageReceiver.Decoded decoded) {
+        if (decoded.message() == null
+                || !decoded.message().hasSenderKeyDistributionMessage()) {
+            return;
+        }
+        var skdm = decoded.message().getSenderKeyDistributionMessage();
+        String groupJid = skdm.getGroupId();
+        if (groupJid == null || groupJid.isBlank()) return;
+        List<RetryManager.PendingSenderKeyMessages.Pending> pending =
+            pendingSenderKeyMessages.drain(groupJid, decoded.senderJid());
+        for (var entry : pending) {
+            try {
+                MessageReceiver.Decoded recovered = MessageReceiver.decode(
+                    entry.stanza(), protocolStore, senderKeyStore);
+                LOG.info("Recovered pending sender-key message id={} group={}",
+                    entry.msgId(), groupJid);
+                sendDeliveryReceipt(entry.stanza());
+                processDecoded(entry.stanza(), recovered, false);
+            } catch (MessageReceiver.DecryptException de) {
+                LOG.debug("Pending sender-key message id={} still undecryptable: {}",
+                    entry.msgId(), de.getMessage());
+            }
         }
     }
 
@@ -3070,11 +3366,28 @@ public final class JaWaClient implements AutoCloseable {
     private static final int MAX_RETRY_COUNT = 5;
 
     private void sendRetryReceipt(BinaryNode message) {
+        sendRetryReceipt(message, false);
+    }
+
+    /**
+     * Asks the sender to resend an undecryptable message. From the second
+     * attempt (or immediately when a group sender key is missing) the
+     * receipt carries a fresh one-time pre-key bundle so the sender can
+     * rebuild the Signal session instead of re-encrypting on a broken one.
+     */
+    private void sendRetryReceipt(BinaryNode message, boolean forceIncludeKeys) {
         String id = message.attr("id");
         String from = message.attr("from");
-        if (id == null || from == null) return;
+        if (id == null || from == null || creds == null) return;
 
         int retryCount = messageRetries.merge(id, 1, Integer::sum);
+        BinaryNode enc = message.child("enc");
+        int countInMessage = enc == null ? 0
+            : RetryManager.parseInt(enc.attr("count"), 0);
+        if (retryCount == 1 && countInMessage > 0) {
+            retryCount = countInMessage + 1;
+            messageRetries.put(id, retryCount);
+        }
         if (retryCount > MAX_RETRY_COUNT) {
             LOG.warn("Giving up retry-receipt for id={} (count={} > {})", id, retryCount, MAX_RETRY_COUNT);
             return;
@@ -3098,8 +3411,318 @@ public final class JaWaClient implements AutoCloseable {
         BinaryNode registration = new BinaryNode("registration", Map.of(),
             encodeUintBE(creds.registrationId, 4));
 
-        send(new BinaryNode("receipt", attrs, List.of(retry, registration)));
-        LOG.debug("Sent retry receipt id={} count={}", id, retryCount);
+        List<BinaryNode> content = new ArrayList<>(List.of(retry, registration));
+        if (retryCount > 1 || forceIncludeKeys) {
+            BinaryNode keys = buildRetryKeysNode();
+            if (keys != null) content.add(keys);
+        }
+        send(new BinaryNode("receipt", attrs, content));
+        LOG.debug("Sent retry receipt id={} count={} keys={}", id, retryCount,
+            content.size() > 2);
+    }
+
+    private BinaryNode buildRetryKeysNode() {
+        try {
+            int preKeyId = creds.nextPreKeyId++;
+            KeyPair25519 preKey = Curve25519.generateKeyPair();
+            signalStore.putPreKey(preKeyId, preKey);
+            if (protocolStore != null) {
+                byte[] prefixedPub = Curve25519.prependType(preKey.publicKey());
+                ECKeyPair kp = new ECKeyPair(
+                    Curve.decodePoint(prefixedPub, 0),
+                    Curve.decodePrivatePoint(preKey.privateKey()));
+                protocolStore.storePreKey(preKeyId, new PreKeyRecord(preKeyId, kp));
+            }
+            if (creds.firstUnuploadedPreKeyId < creds.nextPreKeyId) {
+                creds.firstUnuploadedPreKeyId = creds.nextPreKeyId;
+            }
+            try { store.save(creds); } catch (Exception e) {
+                LOG.debug("save creds after retry pre-key failed", e);
+            }
+            List<BinaryNode> keys = new ArrayList<>(List.of(
+                new BinaryNode("type", Map.of(),
+                    new byte[] { Curve25519.KEY_BUNDLE_TYPE }),
+                new BinaryNode("identity", Map.of(),
+                    creds.signedIdentityKey.publicKey()),
+                new BinaryNode("key", Map.of(), List.of(
+                    new BinaryNode("id", Map.of(), encodeUintBE(preKeyId, 3)),
+                    new BinaryNode("value", Map.of(), preKey.publicKey()))),
+                new BinaryNode("skey", Map.of(), List.of(
+                    new BinaryNode("id", Map.of(),
+                        encodeUintBE(creds.signedPreKey.keyId(), 3)),
+                    new BinaryNode("value", Map.of(),
+                        creds.signedPreKey.keyPair().publicKey()),
+                    new BinaryNode("signature", Map.of(),
+                        creds.signedPreKey.signature())))
+            ));
+            if (creds.account != null) {
+                keys.add(new BinaryNode("device-identity", Map.of(), creds.account));
+            }
+            return new BinaryNode("keys", Map.of(), keys);
+        } catch (Exception e) {
+            LOG.warn("Failed to build retry keys bundle", e);
+            return null;
+        }
+    }
+
+    private ScheduledExecutorService retryScheduler() {
+        ScheduledExecutorService scheduler = retryScheduler;
+        if (scheduler == null) {
+            synchronized (this) {
+                scheduler = retryScheduler;
+                if (scheduler == null) {
+                    scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+                        Thread t = Thread.ofVirtual().name("jawa-retry").unstarted(r);
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    retryScheduler = scheduler;
+                }
+            }
+        }
+        return scheduler;
+    }
+
+    private void cancelPlaceholderResend(String msgId) {
+        if (msgId == null) return;
+        var scheduled = placeholderScheduled.remove(msgId);
+        if (scheduled != null) scheduled.cancel(false);
+        placeholderRequestsInFlight.removeIf(key -> key.endsWith("\n" + msgId));
+    }
+
+    private void schedulePlaceholderResend(String chatJid, String senderJid,
+                                           String msgId, long timestamp,
+                                           boolean fromMe) {
+        if (!autoPlaceholderResend || msgId == null
+                || placeholderScheduled.containsKey(msgId)) {
+            return;
+        }
+        long delay = placeholderResendDelaySeconds;
+        if (delay <= 0) {
+            requestPlaceholderResend(chatJid, senderJid, msgId, timestamp, fromMe);
+            return;
+        }
+        var future = retryScheduler().schedule(() -> {
+            placeholderScheduled.remove(msgId);
+            requestPlaceholderResend(chatJid, senderJid, msgId, timestamp, fromMe);
+        }, delay, TimeUnit.SECONDS);
+        placeholderScheduled.put(msgId, future);
+    }
+
+    /**
+     * Asks the primary phone to resend a message this device could not
+     * read. Returns false when placeholder resend is disabled, the message
+     * is older than the configured age window, or a request for it is
+     * already in flight.
+     */
+    public boolean requestPlaceholderResend(String chatJid, String senderJid,
+                                            String msgId, long timestampSeconds,
+                                            boolean fromMe) {
+        if (!autoPlaceholderResend || chatJid == null || msgId == null
+                || creds == null || creds.meJid == null) {
+            return false;
+        }
+        if (timestampSeconds > 0 && placeholderResendMaxAgeDays > 0) {
+            long ageSeconds = System.currentTimeMillis() / 1000L - timestampSeconds;
+            if (ageSeconds > placeholderResendMaxAgeDays * 86_400L) {
+                LOG.debug("Skipping placeholder resend for old message id={} age={}s",
+                    msgId, ageSeconds);
+                return false;
+            }
+        }
+        String key = chatJid + "\n" + msgId;
+        if (!placeholderRequestsInFlight.add(key)) return false;
+        Wa.Message request = RetryManager.buildPlaceholderResendRequest(
+            chatJid, senderJid, msgId, fromMe);
+        sendPeerMessage(request).whenComplete((requestId, err) -> {
+            if (err != null) {
+                placeholderRequestsInFlight.remove(key);
+                LOG.warn("Placeholder resend request failed id={}: {}",
+                    msgId, err.toString());
+            } else {
+                LOG.debug("Requested placeholder resend id={} chat={} requestId={}",
+                    msgId, chatJid, requestId);
+                retryScheduler().schedule(
+                    () -> placeholderRequestsInFlight.remove(key),
+                    10, TimeUnit.MINUTES);
+            }
+        });
+        return true;
+    }
+
+    /**
+     * Sends a peer protocol message to the account's primary device.
+     *
+     * @return future resolving to the peer message id
+     */
+    public CompletableFuture<String> sendPeerMessage(Wa.Message msg) {
+        if (creds == null || creds.meJid == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalStateException("not paired: own JID unknown"));
+        }
+        String ownBare = IdentityManager.bare(creds.meJid);
+        String encryptionJid = creds.meLid != null && !creds.meLid.isBlank()
+            ? IdentityManager.bare(creds.meLid) : ownBare;
+        return fetchBundlesAndInstallSessions(List.of(encryptionJid))
+            .thenApply(addresses -> {
+                String msgId = generateMessageId();
+                messageSendLock.lock();
+                try {
+                    MessageSender.Result result = MessageSender.buildPeerStanza(
+                        protocolStore, creds, msgId, ownBare, encryptionJid, msg);
+                    send(result.stanza());
+                    return msgId;
+                } finally {
+                    messageSendLock.unlock();
+                }
+            });
+    }
+
+    /**
+     * Answers retry receipts by re-encrypting the original message for the
+     * single requesting device. Group resends embed a fresh sender-key
+     * distribution message; own-device resends are wrapped as
+     * device-sent messages. A fresh pre-key bundle in the receipt (or a
+     * stale session at retry count two and above) rebuilds the session
+     * before encrypting.
+     */
+    private void handleRetryReceipt(BinaryNode receipt) {
+        for (RetryManager.RetryRequest request
+                : RetryManager.parseRetryReceipt(receipt, ownJids())) {
+            handleRetryRequest(receipt, request);
+        }
+    }
+
+    private void handleRetryRequest(BinaryNode receipt,
+                                    RetryManager.RetryRequest request) {
+        String counterKey = request.requesterJid() + "\n" + request.msgId();
+        int internalCount = incomingRetryCounters.merge(counterKey, 1, Integer::sum);
+        if (internalCount > maxIncomingRetryRequests) {
+            LOG.warn("Dropping retry request from {} for {}: internal counter {}",
+                request.requesterJid(), request.msgId(), internalCount);
+            return;
+        }
+        Wa.Message original = sentMessageCache.get(request.chatJid(), request.msgId())
+            .map(SentMessageCache.Entry::message)
+            .orElse(null);
+        if (original == null && messageRetryLookup != null) {
+            try {
+                original = messageRetryLookup.lookup(request.requesterJid(),
+                    request.chatJid(), request.msgId());
+            } catch (Throwable t) {
+                LOG.warn("messageRetryLookup threw for {}", request.msgId(), t);
+            }
+        }
+        if (original == null) {
+            LOG.warn("Cannot answer retry receipt for {} in {}: message not in cache",
+                request.msgId(), request.chatJid());
+            return;
+        }
+
+        Wa.Message plaintext = original;
+        if (request.group()) {
+            boolean lidAddressing = request.requesterJid() != null
+                && request.requesterJid().endsWith("@lid");
+            plaintext = GroupSender.withFreshSenderKeyDistribution(
+                senderKeyStore, creds, request.chatJid(), lidAddressing, original);
+        } else if (request.fromMe()) {
+            plaintext = MessageEncoder.deviceSent(request.chatJid(), original);
+        }
+
+        String encryptionJid = retryEncryptionJid(request);
+        ensureRetrySession(receipt, request, encryptionJid);
+
+        String toJid = request.group() ? request.chatJid() : request.requesterJid();
+        String participant = request.group() ? request.requesterJid() : null;
+        String recipient = request.recipientJid();
+        if (recipient == null && request.fromMe() && !request.group()) {
+            recipient = request.chatJid();
+        }
+        long timestamp = request.timestamp() > 0 ? request.timestamp()
+            : sentMessageCache.get(request.chatJid(), request.msgId())
+                .map(SentMessageCache.Entry::timestampSeconds).orElse(0L);
+        messageSendLock.lock();
+        try {
+            MessageSender.Result result = MessageSender.buildRetryStanza(
+                protocolStore, creds, request.msgId(), toJid,
+                request.requesterJid(), encryptionJid, participant, recipient,
+                request.count(), timestamp, plaintext);
+            send(result.stanza());
+            LOG.info("Resent message id={} chat={} to device {} (retry count {})",
+                request.msgId(), request.chatJid(), request.requesterJid(),
+                request.count());
+        } finally {
+            messageSendLock.unlock();
+        }
+    }
+
+    private String retryEncryptionJid(RetryManager.RetryRequest request) {
+        String wire = request.requesterJid();
+        if (wire == null || protocolStore == null) return wire;
+        Jid wireJid = Jid.parse(wire);
+        if (wireJid == null) return wire;
+        if (protocolStore.containsSession(SessionBootstrap.addressFor(wireJid))) {
+            return wire;
+        }
+        String alternateBare = IdentityManager.isLid(wire)
+            ? identityManager.pnForLid(IdentityManager.bare(wire)).orElse(null)
+            : identityManager.lidForPn(IdentityManager.bare(wire)).orElse(null);
+        if (alternateBare == null) return wire;
+        Jid alternate = Jid.parse(alternateBare);
+        if (alternate == null) return wire;
+        String alternateDevice = alternate.user()
+            + (wireJid.device() != 0 ? ":" + wireJid.device() : "")
+            + "@" + alternate.server();
+        Jid alternateDeviceJid = Jid.parse(alternateDevice);
+        return alternateDeviceJid != null
+            && protocolStore.containsSession(
+                SessionBootstrap.addressFor(alternateDeviceJid))
+            ? alternateDevice : wire;
+    }
+
+    private void ensureRetrySession(BinaryNode receipt,
+                                    RetryManager.RetryRequest request,
+                                    String encryptionJid) {
+        if (protocolStore == null || encryptionJid == null) return;
+        Jid encJid = Jid.parse(encryptionJid);
+        if (encJid == null) return;
+        SignalProtocolAddress addr = SessionBootstrap.addressFor(encJid);
+
+        if (request.hasKeys()) {
+            try {
+                var bundle = PreKeyBundleFetcher.parseRetryBundle(
+                    receipt, encryptionJid);
+                if (bundle != null) {
+                    protocolStore.deleteSession(addr);
+                    SessionBootstrap.installAll(protocolStore, List.of(bundle));
+                    sessionRecreateHistory.put(encryptionJid,
+                        System.currentTimeMillis());
+                    LOG.debug("Rebuilt session for {} from retry receipt keys",
+                        encryptionJid);
+                    return;
+                }
+            } catch (Throwable t) {
+                LOG.warn("Failed to install retry bundle for {}: {}",
+                    encryptionJid, t.toString());
+            }
+        }
+
+        boolean missing = !protocolStore.containsSession(addr);
+        long lastRecreate = sessionRecreateHistory.getOrDefault(encryptionJid, 0L);
+        boolean stale = request.count() >= 2
+            && System.currentTimeMillis() - lastRecreate > 3_600_000L;
+        if (!missing && !stale) return;
+        sessionRecreateHistory.put(encryptionJid, System.currentTimeMillis());
+        try {
+            if (stale) protocolStore.deleteSession(addr);
+            fetchBundlesAndInstallSessions(List.of(encryptionJid))
+                .get(30, TimeUnit.SECONDS);
+            LOG.debug("Recreated session for {} before retry resend ({})",
+                encryptionJid, missing ? "missing" : "stale");
+        } catch (Exception e) {
+            LOG.warn("Failed to recreate session for {}: {}",
+                encryptionJid, e.toString());
+        }
     }
 
     private static byte[] encodeUintBE(int value, int width) {
@@ -3259,6 +3882,7 @@ public final class JaWaClient implements AutoCloseable {
         if (!closing.compareAndSet(false, true)) return;
         connectedAtEpochSec = 0;
         if (keepalive != null) { keepalive.shutdownNow(); keepalive = null; }
+        if (retryScheduler != null) { retryScheduler.shutdownNow(); retryScheduler = null; }
         if (frame != null) frame.close();
         closeLatch.countDown();
     }

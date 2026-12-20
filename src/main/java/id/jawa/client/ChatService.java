@@ -52,6 +52,31 @@ public final class ChatService {
         return client.muteChat(chatJid, durationSeconds);
     }
 
+    /** Marks a chat read/unread via an app-state syncd mutation. */
+    public CompletableFuture<BinaryNode> markChatAsRead(String chatJid, boolean read) {
+        return client.markChatAsRead(chatJid, read);
+    }
+
+    /** Saves/updates a contact name via an app-state syncd mutation. */
+    public CompletableFuture<BinaryNode> saveContact(String chatJid, String fullName, String firstName) {
+        return client.saveContact(chatJid, fullName, firstName);
+    }
+
+    /** Removes a saved contact via an app-state syncd mutation. */
+    public CompletableFuture<BinaryNode> removeContact(String chatJid) {
+        return client.removeContact(chatJid);
+    }
+
+    /** Creates/edits/deletes a label via an app-state syncd mutation. */
+    public CompletableFuture<BinaryNode> editLabel(String labelId, String name, int color, boolean deleted) {
+        return client.editLabel(labelId, name, color, deleted);
+    }
+
+    /** Applies/removes a label on a chat via an app-state syncd mutation. */
+    public CompletableFuture<BinaryNode> labelChat(String labelId, String chatJid, boolean labeled) {
+        return client.labelChat(labelId, chatJid, labeled);
+    }
+
     /**
      * Stars or unstars a specific message within a conversation.
      *

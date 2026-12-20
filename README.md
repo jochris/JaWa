@@ -108,6 +108,11 @@ JaWaClient client = new JaWaClient(store)
 | `.autoReadReceipt(boolean)` | `false` | Sends an automatic `receipt type=read` (blue ticks) to the sender upon receiving inbound messages. |
 | `.autoComposingPresence(boolean)` | `false` | Sends a `composing` presence status (typing...) prior to dispatching outgoing messages. |
 | `.autoPreKeyUpload(boolean)` | `true` | Automatically uploads 30 fresh Signal One-Time PreKeys when server inventory falls below 5. |
+| `.autoRetryResend(boolean)` | `true` | Answers retry receipts by re-encrypting recent sent messages for the requesting device. |
+| `.autoPlaceholderResend(boolean)` | `true` | Asks the primary phone to resend unavailable/undecryptable messages. |
+| `.maxIncomingRetryRequests(int)` | `10` | Caps answered retry requests per requester and message id. |
+| `.placeholderResendMaxAgeDays(int)` | `14` | Oldest message age eligible for placeholder resend; `0` disables the age check. |
+| `.placeholderResendDelaySeconds(int)` | `5` | Delay before placeholder request after a decrypt failure, cancelled if the sender resends first. |
 
 ---
 
@@ -146,6 +151,7 @@ Use the interactive directory below to learn the basic workflow and quickly jump
 | 9 | **Offline Sync Message Filtering** | Filter out historical offline messages received during reconnection | [View Guide & Code](#offline-sync) |
 | 10 | **Companion Privacy Receipts** | Mark read locally without sending blue ticks (read-self and played-self) | [View Guide & Code](#privacy-receipts) |
 | 32 | **Polls, Votes & Encrypted Add-ons** | Persistent message secrets, send/decrypt poll votes, enc reactions/comments, event responses, secret edits | [View Guide & Code](#poll-votes) |
+| 33 | **Retry Receipts & Placeholder Resend** | Automatic re-encryption for devices that failed to decrypt, sender-key recovery, and unavailable-message recovery from the primary phone | [View Guide & Code](#retry-resend) |
 
 #### 📸 3. Media, Documents & Stickers
 | No | Feature & Topic | Description | Direct Navigation |
@@ -298,6 +304,40 @@ client.listener(new JaWaClient.Listener() {
 // Encrypted reaction/comment and secret edit (secret must be stored)
 client.messages().sendEncReaction(groupJid, targetMsgId, targetSenderJid, "🔥");
 client.messages().sendSecretEdit(chatJid, ownMsgId, "teks baru");
+```
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
+<a id="retry-resend"></a>
+### Retry Receipts, Sender-Key Recovery & Placeholder Resend
+
+JaWa keeps the last 256 sent messages in memory. When another device sends a retry receipt, the original message is re-encrypted for that single requesting device: group resends embed a fresh sender-key distribution message, own-device resends are wrapped as device-sent messages, and a fresh pre-key bundle in the receipt (or a stale session from retry count two) rebuilds the Signal session first. Messages that have left the cache can still be answered through a `messageRetryLookup` callback that returns the original `Wa.Message` from your own storage.
+
+Inbound decrypt failures send a retry receipt automatically (up to five attempts, seeded from the stanza `count` after a restart). From the second attempt, or immediately when a group sender key is missing, the receipt carries a fresh one-time pre-key bundle so the sender can rebuild the session. Failed group messages are cached and decoded locally as soon as the sender-key distribution message arrives. Partial send failures are tracked per recipient: DM recipients whose identity was untrusted and group members whose sender-key distribution failed are logged, and their devices can recover through the same retry flow.
+
+Messages that arrive as `<unavailable/>` placeholders, and messages that stay undecryptable, are requested again from the primary phone with a peer placeholder-resend request. View-once, sender-drop, hosted, and bot placeholders are not recoverable and are only reported. Recovered messages are dispatched through `onMessage` with `unavailableRequestId` set, and placeholder responses are accepted only from your own account. Use `onUnavailable` / `onUndecryptable` listener callbacks to observe failures, and `client.messages().requestPlaceholderResend(...)` / `sendPeerMessage(...)` for manual peer requests.
+
+```java
+client.autoRetryResend(true)
+      .autoPlaceholderResend(true)
+      .placeholderResendDelaySeconds(5)
+      .messageRetryLookup((requesterJid, chatJid, msgId) ->
+          myStore.findMessage(chatJid, msgId)); // Wa.Message or null
+
+client.listener(new JaWaClient.Listener() {
+    @Override
+    public void onUnavailable(RetryManager.UnavailableMessage u) {
+        System.out.println("Unavailable " + u.kind() + " id=" + u.msgId());
+    }
+
+    @Override
+    public void onUndecryptable(RetryManager.UndecryptableMessage u) {
+        System.out.println("Undecryptable id=" + u.msgId()
+            + " retry=" + u.retryCount());
+    }
+});
 ```
 
 [↑ Back to Feature Directory](#feature-directory)
@@ -624,7 +664,12 @@ public class ProfilePrivacyExample {
 <a id="sec-9"></a><a id="chat-management"></a>
 ### 9. Chat Management (Pin, Archive, Mute & Disappearing Messages)
 
-Manage chat pin, archive, mute states, and ephemeral disappearing message timers:
+Manage chat pin, archive, mute, read, contact, and label states, plus ephemeral
+disappearing message timers. Pin/archive/mute/read/contact/label changes are real
+app-state (syncd) mutation patches: JaWa syncs the collection first with full MAC
+validation (mutation, patch, and snapshot MACs plus the LtHash transition),
+persists the collection version/hash, then uploads the patch signed with the
+newest shared app-state key, resyncing and retrying once on a version conflict:
 
 ```java
 package com.example;
@@ -637,6 +682,10 @@ public class ChatManagementExample {
         client.chats().pinChat(chatJid, true);
         client.chats().archiveChat(chatJid, true);
         client.chats().muteChat(chatJid, 8 * 3600);
+        client.chats().markChatAsRead(chatJid, true);
+        client.chats().saveContact(chatJid, "Full Name", "Full");
+        client.chats().editLabel("7", "VIP", 3, false);
+        client.chats().labelChat("7", chatJid, true);
         client.chats().setDisappearingTimer(chatJid, 86400);
         client.groups().setDisappearingTimer(groupJid, 604800);
     }

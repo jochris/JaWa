@@ -41,6 +41,26 @@ public final class AppStateSyncQuery {
             List.of(sync));
     }
 
+    /** Upload IQ carrying one outgoing patch; collection version is the version it builds on. */
+    public static BinaryNode buildPatchUpload(String iqId, PatchName name, long fromVersion,
+                                              Wa.SyncdPatch patch) {
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put("name", name.wire);
+        attrs.put("version", Long.toString(fromVersion));
+        attrs.put("return_snapshot", "false");
+        BinaryNode patchNode = new BinaryNode("patch", Map.of(), patch.toByteArray());
+        BinaryNode collection = new BinaryNode("collection", attrs, List.of(patchNode));
+        BinaryNode sync = new BinaryNode("sync", Map.of(), List.of(collection));
+        return new BinaryNode("iq",
+            Map.of(
+                "id",    iqId,
+                "type",  "set",
+                "xmlns", "w:sync:app:state",
+                "to",    Jid.SERVER_WHATSAPP
+            ),
+            List.of(sync));
+    }
+
     public record PatchList(
         PatchName name,
         boolean hasMorePatches,
@@ -62,14 +82,21 @@ public final class AppStateSyncQuery {
         Wa.ExternalBlobReference externalSnapshot = null;
         BinaryNode snapshotNode = collection.child("snapshot");
         if (snapshotNode != null && snapshotNode.bytesContent() != null) {
+            // Inline snapshot first: its bytes also parse as an
+            // ExternalBlobReference with a garbage directPath, so only fall
+            // back to the external form when no version/MAC is present.
             try {
-                Wa.ExternalBlobReference ref = Wa.ExternalBlobReference.parseFrom(snapshotNode.bytesContent());
-                if (!ref.getDirectPath().isEmpty()) externalSnapshot = ref;
-                else snapshot = Wa.SyncdSnapshot.parseFrom(snapshotNode.bytesContent());
-            } catch (InvalidProtocolBufferException ignored) {
+                Wa.SyncdSnapshot parsed = Wa.SyncdSnapshot.parseFrom(snapshotNode.bytesContent());
+                if (parsed.hasVersion() && (parsed.hasMac() || parsed.getRecordsCount() > 0)) {
+                    snapshot = parsed;
+                }
+            } catch (InvalidProtocolBufferException ignored) {  }
+            if (snapshot == null) {
                 try {
-                    snapshot = Wa.SyncdSnapshot.parseFrom(snapshotNode.bytesContent());
-                } catch (InvalidProtocolBufferException ignored2) {  }
+                    Wa.ExternalBlobReference ref =
+                        Wa.ExternalBlobReference.parseFrom(snapshotNode.bytesContent());
+                    if (!ref.getDirectPath().isEmpty()) externalSnapshot = ref;
+                } catch (InvalidProtocolBufferException ignored) {  }
             }
         }
 

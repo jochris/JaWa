@@ -1,6 +1,7 @@
 package id.jawa.feature.appstate;
 
 
+import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.crypto.AesCbc;
@@ -9,10 +10,14 @@ import org.slf4j.LoggerFactory;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class AppStateProcessor {
 
@@ -105,6 +110,200 @@ public final class AppStateProcessor {
             } catch (RuntimeException e) {
                 LOG.warn("Skip un-decodable snapshot record: {}", e.toString());
             }
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------
+    // Write path + MAC validation (syncd anti-tampering)
+    // ------------------------------------------------------------------
+
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** One mutation ready to upload: proto plus the MACs the hash update needs. */
+    public record EncodedMutation(Wa.SyncdMutation mutation, byte[] indexMac, byte[] valueMac) {}
+
+    /**
+     * Encrypts and MACs one outgoing mutation with the given (latest) key.
+     * {@code index} is the JSON index bytes, e.g. {@code ["pin_v1","62812@s.whatsapp.net"]}.
+     */
+    public EncodedMutation encode(AppStateKey key, Wa.SyncdMutation.SyncdOperation operation,
+                                  byte[] index, Wa.SyncActionValue value) {
+        AppStateKey.Expanded ek = key.expand();
+        byte[] indexMac = hmacSha256(ek.index(), index);
+
+        Wa.SyncActionData action = Wa.SyncActionData.newBuilder()
+            .setIndex(ByteString.copyFrom(index))
+            .setValue(value)
+            .setVersion(2)
+            .build();
+        byte[] iv = new byte[16];
+        RANDOM.nextBytes(iv);
+        byte[] ciphertext = AesCbc.encrypt(ek.valueEnc(), iv, action.toByteArray());
+        byte[] content = concat(iv, ciphertext);
+        byte[] valueMac = generateContentMac(operation, content, key.keyId(), ek.valueMac());
+        byte[] blob = concat(content, valueMac);
+
+        Wa.SyncdMutation mutation = Wa.SyncdMutation.newBuilder()
+            .setOperation(operation)
+            .setRecord(Wa.SyncdRecord.newBuilder()
+                .setIndex(Wa.SyncdIndex.newBuilder().setBlob(ByteString.copyFrom(indexMac)))
+                .setValue(Wa.SyncdValue.newBuilder().setBlob(ByteString.copyFrom(blob)))
+                .setKeyId(Wa.KeyId.newBuilder().setId(ByteString.copyFrom(key.keyId()))))
+            .build();
+        return new EncodedMutation(mutation, indexMac, valueMac);
+    }
+
+    /** snapshotMac = HMAC-SHA256(snapshotMacKey, hash || versionBE64 || collectionName). */
+    public byte[] generateSnapshotMac(AppStateKey key, byte[] hash, long version, PatchName name) {
+        return hmacSha256(key.expand().snapshotMac(),
+            concat(hash, uint64Be(version), name.wire.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** patchMac = HMAC-SHA256(patchMacKey, snapshotMac || valueMacs... || versionBE64 || name). */
+    public byte[] generatePatchMac(AppStateKey key, byte[] snapshotMac, List<byte[]> valueMacs,
+                                   long version, PatchName name) {
+        byte[][] parts = new byte[valueMacs.size() + 3][];
+        parts[0] = snapshotMac;
+        for (int i = 0; i < valueMacs.size(); i++) parts[i + 1] = valueMacs.get(i);
+        parts[parts.length - 2] = uint64Be(version);
+        parts[parts.length - 1] = name.wire.getBytes(StandardCharsets.UTF_8);
+        return hmacSha256(key.expand().patchMac(), concat(parts));
+    }
+
+    /**
+     * Builds an outgoing patch for {@code state} (version+1) and returns it
+     * together with the state as it will look once the server accepts it.
+     */
+    public record BuiltPatch(Wa.SyncdPatch patch, AppStateCollectionState newState) {}
+
+    public BuiltPatch buildPatch(AppStateKey key, PatchName name, AppStateCollectionState state,
+                                 List<EncodedMutation> encoded) {
+        long newVersion = state.version() + 1;
+        Map<String, String> mutations = new LinkedHashMap<>(state.mutations());
+        List<byte[]> subtract = new ArrayList<>();
+        List<byte[]> add = new ArrayList<>();
+        List<byte[]> valueMacs = new ArrayList<>();
+        for (EncodedMutation e : encoded) {
+            String indexB64 = AppStateCollectionState.b64(e.indexMac());
+            String previous = mutations.remove(indexB64);
+            if (previous != null) subtract.add(AppStateCollectionState.unb64(previous));
+            if (e.mutation().getOperation() == Wa.SyncdMutation.SyncdOperation.SET) {
+                mutations.put(indexB64, AppStateCollectionState.b64(e.valueMac()));
+                add.add(e.valueMac());
+            }
+            valueMacs.add(e.valueMac());
+        }
+        byte[] newHash = LtHash.WA_PATCH_INTEGRITY.subtractThenAdd(state.hash(),
+            subtract.toArray(new byte[0][]), add.toArray(new byte[0][]));
+        byte[] snapshotMac = generateSnapshotMac(key, newHash, newVersion, name);
+        byte[] patchMac = generatePatchMac(key, snapshotMac, valueMacs, newVersion, name);
+
+        Wa.SyncdPatch.Builder patch = Wa.SyncdPatch.newBuilder()
+            .setVersion(Wa.SyncdVersion.newBuilder().setVersion(newVersion))
+            .setSnapshotMac(ByteString.copyFrom(snapshotMac))
+            .setPatchMac(ByteString.copyFrom(patchMac))
+            .setKeyId(Wa.KeyId.newBuilder().setId(ByteString.copyFrom(key.keyId())));
+        for (EncodedMutation e : encoded) patch.addMutations(e.mutation());
+        return new BuiltPatch(patch.build(),
+            new AppStateCollectionState(newVersion, newHash, mutations));
+    }
+
+    /**
+     * Validates a snapshot (per-record MACs, LtHash, snapshot MAC) and returns
+     * the resulting state plus decoded mutations. Throws on any MAC mismatch.
+     */
+    public record Applied(AppStateCollectionState state, List<Mutation> mutations) {}
+
+    public Applied applySnapshot(PatchName name, Wa.SyncdSnapshot snapshot) {
+        AppStateKey key = requireKey(snapshot.getKeyId().getId().toByteArray());
+        Map<String, String> mutations = new LinkedHashMap<>();
+        List<byte[]> add = new ArrayList<>();
+        List<Mutation> decoded = new ArrayList<>();
+        for (Wa.SyncdRecord rec : snapshot.getRecordsList()) {
+            Wa.SyncdMutation wrap = Wa.SyncdMutation.newBuilder()
+                .setOperation(Wa.SyncdMutation.SyncdOperation.SET)
+                .setRecord(rec)
+                .build();
+            Mutation m = decode(wrap, true);
+            decoded.add(m);
+            mutations.put(AppStateCollectionState.b64(m.indexMac()),
+                AppStateCollectionState.b64(m.valueMac()));
+            add.add(m.valueMac());
+        }
+        byte[] hash = LtHash.WA_PATCH_INTEGRITY.subtractThenAdd(
+            new byte[AppStateCollectionState.HASH_LENGTH], new byte[0][], add.toArray(new byte[0][]));
+        long version = snapshot.getVersion().getVersion();
+        byte[] expectedMac = generateSnapshotMac(key, hash, version, name);
+        if (!constantTimeEquals(expectedMac, snapshot.getMac().toByteArray())) {
+            throw new IllegalStateException("snapshot MAC mismatch for " + name.wire);
+        }
+        return new Applied(new AppStateCollectionState(version, hash, mutations), decoded);
+    }
+
+    /**
+     * Validates a patch against {@code state} (per-mutation MACs, patch MAC,
+     * resulting snapshot MAC) and returns the advanced state plus decoded
+     * mutations. Throws on any MAC mismatch or version gap.
+     */
+    public Applied applyPatch(PatchName name, AppStateCollectionState state, Wa.SyncdPatch patch) {
+        long version = patch.getVersion().getVersion();
+        if (version != state.version() + 1) {
+            throw new IllegalStateException("patch version gap for " + name.wire
+                + ": state=" + state.version() + " patch=" + version);
+        }
+        AppStateKey key = requireKey(patch.getKeyId().getId().toByteArray());
+
+        List<Mutation> decoded = new ArrayList<>();
+        List<byte[]> valueMacs = new ArrayList<>();
+        for (Wa.SyncdMutation m : patch.getMutationsList()) {
+            Mutation d = decode(m, true);
+            decoded.add(d);
+            valueMacs.add(d.valueMac());
+        }
+        byte[] expectedPatchMac = generatePatchMac(key, patch.getSnapshotMac().toByteArray(),
+            valueMacs, version, name);
+        if (!constantTimeEquals(expectedPatchMac, patch.getPatchMac().toByteArray())) {
+            throw new IllegalStateException("patch MAC mismatch for " + name.wire);
+        }
+
+        Map<String, String> mutations = new LinkedHashMap<>(state.mutations());
+        List<byte[]> subtract = new ArrayList<>();
+        List<byte[]> add = new ArrayList<>();
+        for (Mutation d : decoded) {
+            String indexB64 = AppStateCollectionState.b64(d.indexMac());
+            String previous = mutations.remove(indexB64);
+            if (previous != null) subtract.add(AppStateCollectionState.unb64(previous));
+            if (d.operation() == Wa.SyncdMutation.SyncdOperation.SET) {
+                mutations.put(indexB64, AppStateCollectionState.b64(d.valueMac()));
+                add.add(d.valueMac());
+            }
+        }
+        byte[] newHash = LtHash.WA_PATCH_INTEGRITY.subtractThenAdd(state.hash(),
+            subtract.toArray(new byte[0][]), add.toArray(new byte[0][]));
+        byte[] expectedSnapshotMac = generateSnapshotMac(key, newHash, version, name);
+        if (!constantTimeEquals(expectedSnapshotMac, patch.getSnapshotMac().toByteArray())) {
+            throw new IllegalStateException("patch snapshot MAC mismatch for " + name.wire);
+        }
+        return new Applied(new AppStateCollectionState(version, newHash, mutations), decoded);
+    }
+
+    private AppStateKey requireKey(byte[] keyId) {
+        AppStateKey key = keyStorage.get(keyId);
+        if (key == null) {
+            throw new IllegalStateException("missing app-state key id=" + hex(keyId));
+        }
+        return key;
+    }
+
+    private static byte[] concat(byte[]... parts) {
+        int len = 0;
+        for (byte[] p : parts) len += p.length;
+        byte[] out = new byte[len];
+        int pos = 0;
+        for (byte[] p : parts) {
+            System.arraycopy(p, 0, out, pos, p.length);
+            pos += p.length;
         }
         return out;
     }

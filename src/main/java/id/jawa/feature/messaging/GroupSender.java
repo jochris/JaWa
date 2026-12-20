@@ -42,7 +42,41 @@ public final class GroupSender {
     public record Result(BinaryNode stanza,
                          Map<SignalProtocolAddress, Integer> ciphertextTypes,
                          int skdmRecipients,
-                         String phash) {}
+                         String phash,
+                         List<String> failedSkdmRecipients) {
+        public Result(BinaryNode stanza,
+                      Map<SignalProtocolAddress, Integer> ciphertextTypes,
+                      int skdmRecipients, String phash) {
+            this(stanza, ciphertextTypes, skdmRecipients, phash, List.of());
+        }
+    }
+
+    /**
+     * Returns a copy of {@code message} carrying a fresh sender-key
+     * distribution message for {@code groupJid}. Used when answering a
+     * group retry receipt: the requesting device missed (or could not use)
+     * the original sender key, so the resend embeds current key material
+     * alongside the original content.
+     */
+    public static Wa.Message withFreshSenderKeyDistribution(
+            SenderKeyStore senderKeyStore, AuthCreds creds, String groupJid,
+            boolean lidAddressing, Wa.Message message) {
+        Objects.requireNonNull(senderKeyStore);
+        Objects.requireNonNull(message);
+        Jid myJid = Jid.parse(lidAddressing && creds.meLid != null && !creds.meLid.isEmpty()
+            ? creds.meLid : creds.meJid);
+        if (myJid == null) throw new IllegalStateException("creds.meJid/meLid invalid");
+        SignalProtocolAddress myAddr = new SignalProtocolAddress(myJid.user(), myJid.device());
+        SenderKeyName senderKeyName = new SenderKeyName(groupJid, myAddr);
+        SenderKeyDistributionMessage skdm =
+            new GroupSessionBuilder(senderKeyStore).create(senderKeyName);
+        return message.toBuilder()
+            .setSenderKeyDistributionMessage(Wa.Message.SenderKeyDistributionMessage.newBuilder()
+                .setGroupId(groupJid)
+                .setAxolotlSenderKeyDistributionMessage(ByteString.copyFrom(skdm.serialize()))
+                .build())
+            .build();
+    }
 
     public static String computeParticipantListHash(List<String> participantDeviceJids) {
         if (participantDeviceJids == null || participantDeviceJids.isEmpty()) {
@@ -107,6 +141,7 @@ public final class GroupSender {
 
         List<BinaryNode> participants = new ArrayList<>();
         Map<SignalProtocolAddress, Integer> typeMap = new HashMap<>();
+        List<String> failedSkdmRecipients = new ArrayList<>();
         boolean includeDeviceIdentity = false;
 
         for (String dj : participantDeviceJids) {
@@ -130,6 +165,7 @@ public final class GroupSender {
                     List.of(enc));
                 participants.add(to);
             } catch (UntrustedIdentityException e) {
+                failedSkdmRecipients.add(dj);
                 LOG.warn("SKDM encrypt failed for {}: {}", dj, e.toString());
             }
         }
@@ -165,7 +201,8 @@ public final class GroupSender {
         }
         BinaryNode stanza = new BinaryNode("message", attrs, outer);
 
-        return new Result(stanza, typeMap, participants.size(), phash);
+        return new Result(stanza, typeMap, participants.size(), phash,
+            List.copyOf(failedSkdmRecipients));
     }
 
     public static String getMediaTypeFromMessage(Wa.Message msg) {

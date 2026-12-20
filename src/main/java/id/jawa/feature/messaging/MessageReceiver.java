@@ -42,7 +42,15 @@ public final class MessageReceiver {
 
     public record Decoded(String senderJid, String groupJid, String msgId, String encType,
                           Wa.Message message, String text, InteractiveResponse interactive,
-                          long timestamp, DecryptedAddon addon) {
+                          long timestamp, DecryptedAddon addon,
+                          String unavailableRequestId, int retryCount) {
+        public Decoded(String senderJid, String groupJid, String msgId, String encType,
+                       Wa.Message message, String text, InteractiveResponse interactive,
+                       long timestamp, DecryptedAddon addon) {
+            this(senderJid, groupJid, msgId, encType, message, text, interactive,
+                timestamp, addon, null, 0);
+        }
+
         public Decoded(String senderJid, String groupJid, String msgId, String encType,
                        Wa.Message message, String text, InteractiveResponse interactive,
                        long timestamp) {
@@ -67,7 +75,8 @@ public final class MessageReceiver {
                 }
             }
             return new Decoded(senderJid, groupJid, msgId, encType, message,
-                addonText, interactive, timestamp, decryptedAddon);
+                addonText, interactive, timestamp, decryptedAddon,
+                unavailableRequestId, retryCount);
         }
 
         /** Chat JID this message belongs to (group or DM sender). */
@@ -111,6 +120,7 @@ public final class MessageReceiver {
         }
 
         String encType = enc.attr("type");
+        int retryCount = RetryManager.parseInt(enc.attr("count"), 0);
         byte[] ciphertext = enc.bytesContent();
         if (ciphertext == null || ciphertext.length == 0) {
             throw new DecryptException("empty enc payload (type=" + encType + ")");
@@ -141,7 +151,8 @@ public final class MessageReceiver {
         } catch (InvalidVersionException | InvalidMessageException | InvalidKeyException
                 | InvalidKeyIdException | NoSessionException | UntrustedIdentityException
                 | DuplicateMessageException | LegacyMessageException e) {
-            throw new DecryptException("decrypt failed for " + senderAddr + ": " + e, e);
+            throw new DecryptException("decrypt failed for " + senderAddr + ": " + e, e,
+                "skmsg".equals(encType));
         }
 
         byte[] body = MessageEncoder.unpad(padded);
@@ -194,7 +205,45 @@ public final class MessageReceiver {
             groupJid != null ? " in group " + groupJid : "",
             encType, text != null ? "yes" : "no",
             interactive != null ? interactive.kind() + "/" + interactive.selectedId() : "no");
-        return new Decoded(senderJidStr, groupJid, msgId, encType, message, text, interactive, timestamp);
+        return new Decoded(senderJidStr, groupJid, msgId, encType, message, text,
+            interactive, timestamp, null, null, retryCount);
+    }
+
+    /** Extracts plain text from a message, unwrapping common containers. */
+    public static String extractText(Wa.Message message) {
+        if (message == null) return null;
+        Wa.Message inner = MessageSecretManager.unwrap(message);
+        if (inner == null) return null;
+        if (inner.hasConversation()) return inner.getConversation();
+        if (inner.hasExtendedTextMessage() && inner.getExtendedTextMessage().hasText()) {
+            return inner.getExtendedTextMessage().getText();
+        }
+        return null;
+    }
+
+    /**
+     * Converts a {@link Wa.WebMessageInfo} recovered from the primary phone
+     * (placeholder resend) into a {@link Decoded} message.
+     */
+    public static java.util.Optional<Decoded> fromWebMessageInfo(
+            Wa.WebMessageInfo info, String unavailableRequestId) {
+        if (info == null || !info.hasKey() || !info.hasMessage()) {
+            return java.util.Optional.empty();
+        }
+        Wa.MessageKey key = info.getKey();
+        String remote = key.hasRemoteJid() ? key.getRemoteJid() : null;
+        String id = key.hasId() ? key.getId() : null;
+        if (remote == null || id == null) return java.util.Optional.empty();
+        boolean group = remote.endsWith("@g.us");
+        String participant = key.hasParticipant() ? key.getParticipant()
+            : (info.hasParticipant() ? info.getParticipant() : null);
+        String sender = group && participant != null ? participant : remote;
+        Wa.Message message = info.getMessage();
+        long timestamp = info.hasMessageTimestamp() ? info.getMessageTimestamp() : 0L;
+        return java.util.Optional.of(new Decoded(sender, group ? remote : null, id,
+            null, message, extractText(message), parseInteractive(
+                MessageSecretManager.unwrap(message)), timestamp, null,
+            unavailableRequestId, 0));
     }
 
     private static InteractiveResponse parseInteractive(Wa.Message message) {
@@ -264,7 +313,19 @@ public final class MessageReceiver {
     }
 
     public static final class DecryptException extends Exception {
-        public DecryptException(String message) { super(message); }
-        public DecryptException(String message, Throwable cause) { super(message, cause); }
+        private final boolean senderKeyMissing;
+
+        public DecryptException(String message) { this(message, null, false); }
+        public DecryptException(String message, Throwable cause) {
+            this(message, cause, false);
+        }
+        public DecryptException(String message, Throwable cause,
+                                boolean senderKeyMissing) {
+            super(message, cause);
+            this.senderKeyMissing = senderKeyMissing;
+        }
+
+        /** True when a group sender-key message could not be decrypted. */
+        public boolean senderKeyMissing() { return senderKeyMissing; }
     }
 }

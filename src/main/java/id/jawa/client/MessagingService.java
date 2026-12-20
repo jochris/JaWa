@@ -3,6 +3,7 @@ package id.jawa.client;
 import id.jawa.feature.messaging.DecryptedAddon;
 import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.feature.messaging.MessageReceiver;
+import id.jawa.feature.messaging.RetryManager;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.codec.BinaryNode;
 
@@ -525,6 +526,38 @@ public final class MessagingService {
      *
      * @return Standard WhatsApp Web message ID string
      */
+    /**
+     * Sends a peer protocol message to the account's primary device.
+     *
+     * @param msg Protocol message payload
+     * @return CompletableFuture resolving to the peer message ID
+     */
+    public CompletableFuture<String> sendPeerMessage(Wa.Message msg) {
+        return client.sendPeerMessage(msg);
+    }
+
+    /**
+     * Asks the primary phone to resend an unavailable or undecryptable
+     * message. Automatic recovery already covers inbound placeholders;
+     * this is for manual requests.
+     *
+     * @return True when a request was queued
+     */
+    public boolean requestPlaceholderResend(String chatJid, String senderJid,
+                                            String msgId, long timestampSeconds,
+                                            boolean fromMe) {
+        return client.requestPlaceholderResend(chatJid, senderJid, msgId,
+            timestampSeconds, fromMe);
+    }
+
+    /**
+     * Sets the fallback lookup for retry receipts whose message has left
+     * the recent-sent cache.
+     */
+    public void messageRetryLookup(RetryManager.MessageLookup lookup) {
+        client.messageRetryLookup(lookup);
+    }
+
     public String generateMessageId() {
         return client.generateMessageId();
     }

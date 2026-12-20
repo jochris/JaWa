@@ -51,6 +51,52 @@ public final class PreKeyBundleFetcher {
         return out;
     }
 
+
+    /**
+     * Parses the fresh pre-key bundle a device attaches to a retry receipt
+     * ({@code keys} child plus a sibling {@code registration} node), so the
+     * resend can rebuild the Signal session with current key material.
+     */
+    public static FetchedBundle parseRetryBundle(BinaryNode receipt, String requesterJid) {
+        if (receipt == null || requesterJid == null) return null;
+        BinaryNode keys = receipt.child("keys");
+        if (keys == null) return null;
+        Jid jid = Jid.parse(requesterJid);
+        if (jid == null) return null;
+
+        byte[] regIdBytes = bytes(receipt.child("registration"));
+        byte[] identityBytes = bytes(keys.child("identity"));
+        BinaryNode keyNode = keys.child("key");
+        BinaryNode skeyNode = keys.child("skey");
+        if (identityBytes == null || skeyNode == null) return null;
+
+        int registrationId = decodeUintBE(regIdBytes);
+        int preKeyId = -1;
+        byte[] preKeyPub = null;
+        if (keyNode != null) {
+            preKeyId = decodeUintBE(bytes(keyNode.child("id")));
+            preKeyPub = bytes(keyNode.child("value"));
+        }
+        int signedPreKeyId = decodeUintBE(bytes(skeyNode.child("id")));
+        byte[] signedPreKeyPub = bytes(skeyNode.child("value"));
+        byte[] signedPreKeySig = bytes(skeyNode.child("signature"));
+        if (signedPreKeyPub == null || signedPreKeySig == null) return null;
+
+        try {
+            IdentityKey peerIdentity = new IdentityKey(
+                Curve.decodePoint(Curve25519.prependType(identityBytes), 0));
+            var peerPreKey = preKeyPub == null ? null
+                : Curve.decodePoint(Curve25519.prependType(preKeyPub), 0);
+            var peerSignedPreKey = Curve.decodePoint(Curve25519.prependType(signedPreKeyPub), 0);
+            PreKeyBundle bundle = new PreKeyBundle(
+                registrationId, jid.device(), preKeyId, peerPreKey,
+                signedPreKeyId, peerSignedPreKey, signedPreKeySig, peerIdentity);
+            return new FetchedBundle(jid, bundle);
+        } catch (InvalidKeyException e) {
+            throw new IllegalStateException("invalid key in retry bundle for " + requesterJid, e);
+        }
+    }
+
     private static FetchedBundle parseUser(BinaryNode user) {
         String jidStr = user.attr("jid");
         if (jidStr == null) return null;
