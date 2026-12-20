@@ -1,6 +1,9 @@
 package id.jawa.domain.store;
 
 import id.jawa.domain.model.AuthCreds;
+import id.jawa.domain.model.LidMapping;
+import id.jawa.domain.model.MessageSecretRecord;
+import id.jawa.domain.model.PrivacyToken;
 import id.jawa.domain.model.SignedPreKey;
 import id.jawa.protocol.crypto.Bytes;
 import id.jawa.protocol.crypto.KeyPair25519;
@@ -14,7 +17,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -22,7 +27,7 @@ import java.util.Map;
  * SQLite-based implementation of {@link AuthStore} providing single-file transactional storage
  * for credentials, sessions, pre-keys, sender keys, and app-state synchronization keys.
  */
-public final class SqliteAuthStore implements AuthStore, AutoCloseable {
+public final class SqliteAuthStore implements AuthStore, IdentityStore, MessageSecretStore, AutoCloseable {
 
     private final String jdbcUrl;
 
@@ -87,6 +92,35 @@ public final class SqliteAuthStore implements AuthStore, AutoCloseable {
                 CREATE TABLE IF NOT EXISTS appstate_keys (
                     id TEXT PRIMARY KEY,
                     key_data BLOB
+                );
+            """);
+            stmt.executeUpdate("""
+                CREATE TABLE IF NOT EXISTS lid_mappings (
+                    lid TEXT PRIMARY KEY,
+                    pn TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+            """);
+            stmt.executeUpdate("""
+                CREATE TABLE IF NOT EXISTS message_secrets (
+                    chat_jid TEXT NOT NULL,
+                    sender_jid TEXT NOT NULL,
+                    message_id TEXT NOT NULL,
+                    secret BLOB NOT NULL,
+                    timestamp INTEGER NOT NULL,
+                    poll_name TEXT,
+                    poll_options TEXT,
+                    selectable_options_count INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (chat_jid, sender_jid, message_id)
+                );
+            """);
+            stmt.executeUpdate("""
+                CREATE TABLE IF NOT EXISTS privacy_tokens (
+                    jid TEXT PRIMARY KEY,
+                    token BLOB NOT NULL,
+                    timestamp INTEGER NOT NULL,
+                    sender_timestamp INTEGER NOT NULL
                 );
             """);
         } catch (SQLException e) {
@@ -313,6 +347,161 @@ public final class SqliteAuthStore implements AuthStore, AutoCloseable {
         }
     }
 
+
+    @Override public synchronized List<LidMapping> loadLidMappings() throws IOException {
+        List<LidMapping> out = new ArrayList<>();
+        try (Connection conn = getConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT lid, pn, source, updated_at FROM lid_mappings")) {
+            while (rs.next()) {
+                try {
+                    out.add(new LidMapping(rs.getString(1), rs.getString(2),
+                        LidMapping.Source.valueOf(rs.getString(3)), rs.getLong(4)));
+                } catch (RuntimeException ignored) {}
+            }
+        } catch (SQLException e) {
+            throw new IOException("Failed to read LID mappings from SQLite", e);
+        }
+        return out;
+    }
+
+    @Override public synchronized void saveLidMapping(LidMapping mapping) throws IOException {
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                 "INSERT INTO lid_mappings (lid, pn, source, updated_at) VALUES (?, ?, ?, ?) "
+                 + "ON CONFLICT(lid) DO UPDATE SET pn = excluded.pn, source = excluded.source, "
+                 + "updated_at = excluded.updated_at")) {
+            pstmt.setString(1, mapping.lid());
+            pstmt.setString(2, mapping.pn());
+            pstmt.setString(3, mapping.source().name());
+            pstmt.setLong(4, mapping.updatedAt());
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            throw new IOException("Failed to save LID mapping to SQLite", e);
+        }
+    }
+
+    @Override public synchronized void deleteLidMapping(String lid) throws IOException {
+        deleteIdentityRow("DELETE FROM lid_mappings WHERE lid = ?", lid);
+    }
+
+    @Override public synchronized List<PrivacyToken> loadPrivacyTokens() throws IOException {
+        List<PrivacyToken> out = new ArrayList<>();
+        try (Connection conn = getConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                 "SELECT jid, token, timestamp, sender_timestamp FROM privacy_tokens")) {
+            while (rs.next()) {
+                out.add(new PrivacyToken(rs.getString(1), rs.getBytes(2),
+                    rs.getLong(3), rs.getLong(4)));
+            }
+        } catch (SQLException e) {
+            throw new IOException("Failed to read privacy tokens from SQLite", e);
+        }
+        return out;
+    }
+
+    @Override public synchronized void savePrivacyToken(PrivacyToken token) throws IOException {
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                 "INSERT INTO privacy_tokens (jid, token, timestamp, sender_timestamp) "
+                 + "VALUES (?, ?, ?, ?) ON CONFLICT(jid) DO UPDATE SET token = excluded.token, "
+                 + "timestamp = excluded.timestamp, sender_timestamp = excluded.sender_timestamp")) {
+            pstmt.setString(1, token.jid());
+            pstmt.setBytes(2, token.token());
+            pstmt.setLong(3, token.timestamp());
+            pstmt.setLong(4, token.senderTimestamp());
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            throw new IOException("Failed to save privacy token to SQLite", e);
+        }
+    }
+
+    @Override public synchronized void deletePrivacyToken(String jid) throws IOException {
+        deleteIdentityRow("DELETE FROM privacy_tokens WHERE jid = ?", jid);
+    }
+
+    @Override public synchronized List<MessageSecretRecord> loadMessageSecrets()
+            throws IOException {
+        List<MessageSecretRecord> out = new ArrayList<>();
+        try (Connection conn = getConnection(); Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                 "SELECT chat_jid, sender_jid, message_id, secret, timestamp, "
+                 + "poll_name, poll_options, selectable_options_count "
+                 + "FROM message_secrets")) {
+            while (rs.next()) {
+                List<String> options = new ArrayList<>();
+                String encoded = rs.getString(7);
+                if (encoded != null && !encoded.isEmpty()) {
+                    for (String option : encoded.split(",", -1)) {
+                        options.add(new String(Bytes.fromBase64Url(option),
+                            java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
+                out.add(new MessageSecretRecord(rs.getString(1), rs.getString(2),
+                    rs.getString(3), rs.getBytes(4), rs.getLong(5),
+                    rs.getString(6), options, rs.getInt(8)));
+            }
+        } catch (SQLException | RuntimeException e) {
+            throw new IOException("Failed to read message secrets from SQLite", e);
+        }
+        return out;
+    }
+
+    @Override public synchronized void saveMessageSecret(MessageSecretRecord record)
+            throws IOException {
+        List<String> options = new ArrayList<>();
+        for (String option : record.pollOptions()) {
+            options.add(Bytes.toBase64Url(
+                option.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        }
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                 "INSERT INTO message_secrets (chat_jid, sender_jid, message_id, "
+                 + "secret, timestamp, poll_name, poll_options, "
+                 + "selectable_options_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                 + "ON CONFLICT(chat_jid, sender_jid, message_id) DO UPDATE SET "
+                 + "secret = excluded.secret, timestamp = excluded.timestamp, "
+                 + "poll_name = excluded.poll_name, "
+                 + "poll_options = excluded.poll_options, "
+                 + "selectable_options_count = excluded.selectable_options_count")) {
+            pstmt.setString(1, record.chatJid());
+            pstmt.setString(2, record.senderJid());
+            pstmt.setString(3, record.messageId());
+            pstmt.setBytes(4, record.secret());
+            pstmt.setLong(5, record.timestamp());
+            pstmt.setString(6, record.pollName());
+            pstmt.setString(7, String.join(",", options));
+            pstmt.setInt(8, record.selectableOptionsCount());
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            throw new IOException("Failed to save message secret to SQLite", e);
+        }
+    }
+
+    @Override public synchronized void deleteMessageSecret(
+            String chatJid, String senderJid, String messageId) throws IOException {
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(
+                 "DELETE FROM message_secrets WHERE chat_jid = ? "
+                 + "AND sender_jid = ? AND message_id = ?")) {
+            pstmt.setString(1, chatJid);
+            pstmt.setString(2, senderJid);
+            pstmt.setString(3, messageId);
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            throw new IOException("Failed to delete message secret from SQLite", e);
+        }
+    }
+
+    private void deleteIdentityRow(String sql, String key) throws IOException {
+        try (Connection conn = getConnection();
+             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1, key);
+            pstmt.executeUpdate();
+        } catch (SQLException e) {
+            throw new IOException("Failed to delete identity row from SQLite", e);
+        }
+    }
+
     private Map<String, String> readKv() throws IOException {
         Map<String, String> kv = new LinkedHashMap<>();
         try (Connection conn = getConnection();
@@ -379,6 +568,9 @@ public final class SqliteAuthStore implements AuthStore, AutoCloseable {
             stmt.executeUpdate("DELETE FROM prekeys");
             stmt.executeUpdate("DELETE FROM sender_keys");
             stmt.executeUpdate("DELETE FROM appstate_keys");
+            stmt.executeUpdate("DELETE FROM lid_mappings");
+            stmt.executeUpdate("DELETE FROM privacy_tokens");
+            stmt.executeUpdate("DELETE FROM message_secrets");
         } catch (SQLException e) {
             throw new IllegalStateException("Failed to clear SQLite tables", e);
         }
@@ -386,7 +578,7 @@ public final class SqliteAuthStore implements AuthStore, AutoCloseable {
 
     public synchronized Map<String, Integer> getStats() {
         Map<String, Integer> stats = new LinkedHashMap<>();
-        String[] tables = {"credentials", "sessions", "prekeys", "sender_keys", "appstate_keys"};
+        String[] tables = {"credentials", "sessions", "prekeys", "sender_keys", "appstate_keys", "lid_mappings", "privacy_tokens", "message_secrets"};
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
             for (String table : tables) {
                 try (ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM " + table)) {

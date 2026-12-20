@@ -4,7 +4,6 @@ package id.jawa.feature.messaging;
 import com.google.protobuf.InvalidProtocolBufferException;
 import id.jawa.protocol.codec.BinaryNode;
 import id.jawa.proto.Wa;
-import id.jawa.client.JaWaClient;
 import id.jawa.domain.model.Jid;
 import id.jawa.feature.signal.JaWaProtocolStore;
 import id.jawa.feature.signal.SessionBootstrap;
@@ -43,10 +42,37 @@ public final class MessageReceiver {
 
     public record Decoded(String senderJid, String groupJid, String msgId, String encType,
                           Wa.Message message, String text, InteractiveResponse interactive,
-                          long timestamp) {
+                          long timestamp, DecryptedAddon addon) {
+        public Decoded(String senderJid, String groupJid, String msgId, String encType,
+                       Wa.Message message, String text, InteractiveResponse interactive,
+                       long timestamp) {
+            this(senderJid, groupJid, msgId, encType, message, text, interactive,
+                timestamp, null);
+        }
+
         public Decoded(String senderJid, String groupJid, String msgId, String encType,
                        Wa.Message message, String text, InteractiveResponse interactive) {
             this(senderJid, groupJid, msgId, encType, message, text, interactive, 0L);
+        }
+
+        /** Copy with a decrypted encrypted add-on attached. */
+        public Decoded withAddon(DecryptedAddon decryptedAddon) {
+            String addonText = text;
+            if (decryptedAddon != null && decryptedAddon.message() != null) {
+                Wa.Message inner = decryptedAddon.message();
+                if (inner.hasConversation()) addonText = inner.getConversation();
+                else if (inner.hasExtendedTextMessage()
+                        && inner.getExtendedTextMessage().hasText()) {
+                    addonText = inner.getExtendedTextMessage().getText();
+                }
+            }
+            return new Decoded(senderJid, groupJid, msgId, encType, message,
+                addonText, interactive, timestamp, decryptedAddon);
+        }
+
+        /** Chat JID this message belongs to (group or DM sender). */
+        public String chatJid() {
+            return groupJid != null ? groupJid : senderJid;
         }
     }
 
@@ -75,28 +101,9 @@ public final class MessageReceiver {
         boolean isGroup = participant != null && from != null && !from.equals(participant);
         String groupJid = isGroup ? from : null;
 
-        String senderPn = messageStanza.attr("sender_pn");
-        if (senderPn != null && !senderPn.isBlank() && from != null && from.endsWith("@lid")) {
-            Jid fromJid = Jid.parse(from);
-            Jid pnJid = Jid.parse(senderPn);
-            if (fromJid != null && pnJid != null) {
-                String fromBare = fromJid.user() + "@lid";
-                String pnBare = pnJid.user() + "@" + Jid.SERVER_WHATSAPP;
-                JaWaClient.LID_TO_PN_MAP.put(fromBare, pnBare);
-                LOG.debug("LID mapping added from sender_pn: {} -> {}", fromBare, pnBare);
-            }
-        }
-        String participantPn = messageStanza.attr("participant_pn");
-        if (participantPn != null && !participantPn.isBlank() && participant != null && participant.endsWith("@lid")) {
-            Jid partJid = Jid.parse(participant);
-            Jid pnJid = Jid.parse(participantPn);
-            if (partJid != null && pnJid != null) {
-                String partBare = partJid.user() + "@lid";
-                String pnBare = pnJid.user() + "@" + Jid.SERVER_WHATSAPP;
-                JaWaClient.LID_TO_PN_MAP.put(partBare, pnBare);
-                LOG.debug("LID mapping added from participant_pn: {} -> {}", partBare, pnBare);
-            }
-        }
+        // sender_pn/participant_pn are unauthenticated stanza attributes here.
+        // JaWaClient learns them only after this message decrypts successfully,
+        // and IdentityManager rejects conflicts, preventing LID poisoning.
 
         BinaryNode enc = findEnc(messageStanza);
         if (enc == null) {
@@ -167,6 +174,11 @@ public final class MessageReceiver {
             } else if (message.hasDeviceSentMessage() && message.getDeviceSentMessage().hasMessage()) {
                 message = message.getDeviceSentMessage().getMessage();
                 unwrapped = true;
+            } else if (message.hasEditedMessage() && message.getEditedMessage().hasMessage()) {
+                // Keep the editedMessage wrapper: its inner protocol message
+                // carries the edit target. Only unwrap for text extraction
+                // would lose that, so stop here.
+                unwrapped = false;
             }
         }
 

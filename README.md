@@ -139,12 +139,13 @@ Use the interactive directory below to learn the basic workflow and quickly jump
 #### 💬 2. Messaging & Interactive Features
 | No | Feature & Topic | Description | Direct Navigation |
 | :--- | :--- | :--- | :--- |
-| 5 | **LID to Phone Number Resolver** | Resolve LID-formatted sender JID to real phone number with cache | [View Guide & Code](#lid-pn) |
+| 5 | **LID to Phone Number Resolver** | Resolve LID-formatted sender JID to real phone number with persistent, anti-poisoning mapping | [View Guide & Code](#lid-pn) |
 | 6 | **Interactive CTA Buttons & Lists** | Send interactive CTA buttons (URL, Copy Code, Quick Reply) & Dropdowns | [View Guide & Code](#buttons-list) |
 | 7 | **Carousel Cards Slider** | Interactive horizontal scrolling card carousel with images and buttons | [View Guide & Code](#carousel) |
 | 8 | **Message Starring & Chat Cleanup** | Star important messages, delete individual chats, or clear history | [View Guide & Code](#star-cleanup) |
 | 9 | **Offline Sync Message Filtering** | Filter out historical offline messages received during reconnection | [View Guide & Code](#offline-sync) |
 | 10 | **Companion Privacy Receipts** | Mark read locally without sending blue ticks (read-self and played-self) | [View Guide & Code](#privacy-receipts) |
+| 32 | **Polls, Votes & Encrypted Add-ons** | Persistent message secrets, send/decrypt poll votes, enc reactions/comments, event responses, secret edits | [View Guide & Code](#poll-votes) |
 
 #### 📸 3. Media, Documents & Stickers
 | No | Feature & Topic | Description | Direct Navigation |
@@ -198,7 +199,9 @@ Use the interactive directory below to learn the basic workflow and quickly jump
 <a id="sec-1"></a><a id="lid-pn"></a>
 ### 1. Extract & Resolve Phone Number (PN)
 
-Extract clean phone number digits from incoming sender JID, with automatic LID-to-PN resolution via `JaWaClient.LID_TO_PN_MAP`:
+Extract clean phone number digits from incoming sender JID, with automatic persistent LID-to-PN resolution via `client.pnForLid(...)`:
+
+JaWa persists LID/PN mappings and trusted-contact privacy tokens (`tctoken`) in `FileAuthStore`, `SqliteAuthStore`, or `identity.kv` under the Signal directory. Mappings are learned from USync, blocklist, own identity, server privacy-token notifications, and successfully decrypted messages. Unauthenticated `sender_pn` / `participant_pn` attributes are never trusted by themselves, and authenticated-message hints cannot overwrite an existing mapping, which prevents LID poisoning. Valid tctokens are attached automatically to 1:1 messages, profile-picture queries, presence subscriptions, and USync user-info queries; issuance is deduplicated by 7-day bucket and expired tokens are pruned after the 4-bucket window.
 
 ```java
 package com.example;
@@ -224,7 +227,7 @@ public class PhoneNumberResolverExample {
             @Override
             public void onMessage(MessageReceiver.Decoded d) {
                 String senderJid = d.senderJid();
-                String phoneNumber = extractPhoneNumber(senderJid);
+                String phoneNumber = extractPhoneNumber(client, senderJid);
 
                 System.out.println("Message from Phone Number: +" + phoneNumber);
                 System.out.println("Raw Sender JID     : " + senderJid);
@@ -235,12 +238,12 @@ public class PhoneNumberResolverExample {
         client.join();
     }
 
-    public static String extractPhoneNumber(String senderJid) {
+    public static String extractPhoneNumber(JaWaClient client, String senderJid) {
         if (senderJid == null) return "";
 
         String userPart = senderJid.split("@")[0].split(":")[0];
 
-        String mappedPn = JaWaClient.LID_TO_PN_MAP.get(userPart + "@lid");
+        String mappedPn = client.pnForLid(userPart + "@lid").orElse(null);
         if (mappedPn != null) {
             return mappedPn.split("@")[0].split(":")[0].replaceAll("[^0-9]", "");
         }
@@ -248,6 +251,53 @@ public class PhoneNumberResolverExample {
         return userPart.replaceAll("[^0-9]", "");
     }
 }
+```
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
+<a id="poll-votes"></a>
+### Polls, Votes & Encrypted Add-ons (Message Secrets)
+
+JaWa persists the 32-byte `messageSecret` of every sent/received message that carries one, plus poll name/options, in `FileAuthStore`, `SqliteAuthStore` (`message_secrets` table), or `message-secrets.kv` under the Signal directory. Lookup resolves LID/PN sender forms. Secrets are deleted on revoke and on chat delete/clear. Poll and event creations without a secret get one automatically before sending.
+
+Incoming encrypted add-ons are decrypted automatically when the parent secret is known and attached to `decoded.addon()`: poll votes (`selectedOptions` resolved from stored poll metadata, plus raw hashes), encrypted reactions, encrypted comments, event responses, and secret-encrypted message/event edits.
+
+```java
+// Create a poll (secret generated and stored automatically)
+client.messages().sendPoll(groupJid, "Makan apa?",
+    List.of("Nasi", "Mie", "Sate"), 1);
+
+// Vote on a received poll creation message
+client.messages().sendPollVote(pollDecoded, List.of("Mie"));
+
+// Or vote by ids
+client.messages().sendPollVote(groupJid, pollMsgId, pollSenderJid,
+    List.of("Mie"));
+
+// Read decrypted add-ons in the listener
+client.listener(new JaWaClient.Listener() {
+    @Override
+    public void onMessage(MessageReceiver.Decoded d) {
+        if (d.addon() != null) {
+            switch (d.addon().kind()) {
+                case POLL_VOTE -> System.out.println(
+                    "Vote: " + d.addon().selectedOptions());
+                case ENC_REACTION -> System.out.println(
+                    "Reaction: " + d.addon().reaction().getText());
+                case MESSAGE_EDIT, EVENT_EDIT, ENC_COMMENT ->
+                    System.out.println("Addon text: " + d.text());
+                case EVENT_RESPONSE -> System.out.println(
+                    "RSVP: " + d.addon().eventResponse().getResponse());
+            }
+        }
+    }
+});
+
+// Encrypted reaction/comment and secret edit (secret must be stored)
+client.messages().sendEncReaction(groupJid, targetMsgId, targetSenderJid, "🔥");
+client.messages().sendSecretEdit(chatJid, ownMsgId, "teks baru");
 ```
 
 [↑ Back to Feature Directory](#feature-directory)
@@ -505,7 +555,7 @@ public class SqliteSessionExample {
 | :--- | :--- |
 | `store.checkIntegrity()` | Runs `PRAGMA integrity_check` to verify database health. Returns `true` if intact. |
 | `store.vacuum()` | Executes `VACUUM` to compact disk size and reclaim unused space after pruning prekeys. |
-| `store.getStats()` | Returns active row counts across `credentials`, `sessions`, `prekeys`, `sender_keys`, and `appstate_keys`. |
+| `store.getStats()` | Returns active row counts across `credentials`, `sessions`, `prekeys`, `sender_keys`, `appstate_keys`, `lid_mappings`, `privacy_tokens`, and `message_secrets`. |
 | `store.clearAll()` | Clears all stored records and keys for clean session unpairing and reset. |
 
 [↑ Back to Feature Directory](#feature-directory)

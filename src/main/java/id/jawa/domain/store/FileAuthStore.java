@@ -1,6 +1,9 @@
 package id.jawa.domain.store;
 
 import id.jawa.domain.model.AuthCreds;
+import id.jawa.domain.model.LidMapping;
+import id.jawa.domain.model.MessageSecretRecord;
+import id.jawa.domain.model.PrivacyToken;
 import id.jawa.domain.model.SignedPreKey;
 import id.jawa.protocol.crypto.Bytes;
 import id.jawa.protocol.crypto.KeyPair25519;
@@ -10,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -18,7 +22,7 @@ import java.util.Map;
  * Writes are performed atomically using a temporary file with {@link StandardCopyOption#ATOMIC_MOVE}
  * to prevent corruption during unexpected shutdowns or process terminations.
  */
-public final class FileAuthStore implements AuthStore {
+public final class FileAuthStore implements AuthStore, IdentityStore, MessageSecretStore {
 
     private final Path file;
 
@@ -32,7 +36,7 @@ public final class FileAuthStore implements AuthStore {
     }
 
     @Override
-    public AuthCreds load() throws IOException {
+    public synchronized AuthCreds load() throws IOException {
         if (!Files.exists(file)) return null;
         Map<String, String> kv = readKv();
 
@@ -58,8 +62,16 @@ public final class FileAuthStore implements AuthStore {
     }
 
     @Override
-    public void save(AuthCreds c) throws IOException {
+    public synchronized void save(AuthCreds c) throws IOException {
         Map<String, String> kv = new LinkedHashMap<>();
+        if (Files.exists(file)) {
+            readKv().forEach((key, value) -> {
+                if (IdentityKvCodec.isIdentityKey(key)
+                        || MessageSecretKvCodec.isMessageSecretKey(key)) {
+                    kv.put(key, value);
+                }
+            });
+        }
         kv.put("noiseKey.priv", Bytes.toBase64(c.noiseKey.privateKey()));
         kv.put("noiseKey.pub", Bytes.toBase64(c.noiseKey.publicKey()));
         kv.put("identityKey.priv", Bytes.toBase64(c.signedIdentityKey.privateKey()));
@@ -79,6 +91,59 @@ public final class FileAuthStore implements AuthStore {
         if (c.pushName != null) kv.put("pushName", c.pushName);
         if (c.platform != null) kv.put("platform", c.platform);
         writeKv(kv);
+    }
+
+    @Override public synchronized List<LidMapping> loadLidMappings() throws IOException {
+        return Files.exists(file) ? IdentityKvCodec.mappings(readKv()) : List.of();
+    }
+
+    @Override public synchronized void saveLidMapping(LidMapping mapping) throws IOException {
+        Map<String, String> kv = Files.exists(file) ? readKv() : new LinkedHashMap<>();
+        IdentityKvCodec.putMapping(kv, mapping);
+        writeKv(kv);
+    }
+
+    @Override public synchronized void deleteLidMapping(String lid) throws IOException {
+        if (!Files.exists(file)) return;
+        Map<String, String> kv = readKv();
+        if (kv.remove("lid." + lid) != null) writeKv(kv);
+    }
+
+    @Override public synchronized List<PrivacyToken> loadPrivacyTokens() throws IOException {
+        return Files.exists(file) ? IdentityKvCodec.tokens(readKv()) : List.of();
+    }
+
+    @Override public synchronized void savePrivacyToken(PrivacyToken token) throws IOException {
+        Map<String, String> kv = Files.exists(file) ? readKv() : new LinkedHashMap<>();
+        IdentityKvCodec.putToken(kv, token);
+        writeKv(kv);
+    }
+
+    @Override public synchronized void deletePrivacyToken(String jid) throws IOException {
+        if (!Files.exists(file)) return;
+        Map<String, String> kv = readKv();
+        if (kv.remove("tctoken." + jid) != null) writeKv(kv);
+    }
+
+    @Override public synchronized List<MessageSecretRecord> loadMessageSecrets()
+            throws IOException {
+        return Files.exists(file) ? MessageSecretKvCodec.records(readKv()) : List.of();
+    }
+
+    @Override public synchronized void saveMessageSecret(MessageSecretRecord record)
+            throws IOException {
+        Map<String, String> kv = Files.exists(file) ? readKv() : new LinkedHashMap<>();
+        MessageSecretKvCodec.put(kv, record);
+        writeKv(kv);
+    }
+
+    @Override public synchronized void deleteMessageSecret(
+            String chatJid, String senderJid, String messageId) throws IOException {
+        if (!Files.exists(file)) return;
+        Map<String, String> kv = readKv();
+        if (kv.remove(MessageSecretKvCodec.key(chatJid, senderJid, messageId)) != null) {
+            writeKv(kv);
+        }
     }
 
     @Override

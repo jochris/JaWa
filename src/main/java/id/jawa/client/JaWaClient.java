@@ -14,6 +14,9 @@ import id.jawa.domain.model.ContactStatus;
 import id.jawa.domain.model.DeviceInfo;
 import id.jawa.domain.model.GroupJoinRequest;
 import id.jawa.domain.model.Jid;
+import id.jawa.domain.model.LidMapping;
+import id.jawa.domain.model.MessageSecretRecord;
+import id.jawa.domain.model.PrivacyToken;
 import id.jawa.domain.model.NewsletterMessage;
 import id.jawa.domain.model.NewsletterMetadata;
 import id.jawa.domain.model.OrderDetails;
@@ -25,6 +28,12 @@ import id.jawa.domain.model.StatusPrivacy;
 import id.jawa.domain.model.UserInfo;
 import id.jawa.domain.model.WaConstants;
 import id.jawa.domain.store.AuthStore;
+import id.jawa.domain.store.FileIdentityStore;
+import id.jawa.domain.store.FileMessageSecretStore;
+import id.jawa.domain.store.InMemoryMessageSecretStore;
+import id.jawa.domain.store.MessageSecretStore;
+import id.jawa.domain.store.IdentityStore;
+import id.jawa.domain.store.InMemoryIdentityStore;
 import id.jawa.domain.store.FilePreKeyStorage;
 import id.jawa.domain.store.FileSenderKeyStorage;
 import id.jawa.domain.store.FileSessionStorage;
@@ -37,13 +46,18 @@ import id.jawa.feature.appstate.AppStateProcessor;
 import id.jawa.feature.appstate.AppStateSyncQuery;
 import id.jawa.feature.appstate.FileAppStateKeyStorage;
 import id.jawa.feature.appstate.PatchName;
+import id.jawa.feature.identity.IdentityManager;
+import id.jawa.feature.identity.PrivacyTokenStanzas;
 import id.jawa.feature.media.MediaConn;
 import id.jawa.feature.media.MediaCrypto;
 import id.jawa.feature.media.MediaDownloader;
 import id.jawa.feature.media.MediaUploader;
 import id.jawa.feature.messaging.GroupAction;
 import id.jawa.feature.messaging.GroupListQuery;
+import id.jawa.feature.messaging.DecryptedAddon;
 import id.jawa.feature.messaging.GroupSender;
+import id.jawa.feature.messaging.MessageSecretCrypto;
+import id.jawa.feature.messaging.MessageSecretManager;
 import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.feature.messaging.MessageReceiver;
 import id.jawa.feature.messaging.MessageSender;
@@ -135,7 +149,8 @@ public final class JaWaClient implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(JaWaClient.class);
 
     /**
-     * Shared cache mapping Linked Identity (LID) JIDs to standard Phone Number (PN) JIDs.
+     * Legacy shared LID to PN cache, kept in sync with the persisted
+     * {@link IdentityManager}. Prefer {@link #pnForLid(String)}.
      */
     public static final ConcurrentHashMap<String, String> LID_TO_PN_MAP =
         new ConcurrentHashMap<>();
@@ -245,6 +260,11 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     private final AuthStore store;
+    private final IdentityManager identityManager;
+    private final MessageSecretManager messageSecrets;
+    private final Set<String> privacyTokenIssuanceInFlight = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, String> pendingDmRecipients =
+        new ConcurrentHashMap<>();
     private SignalKeyStore signalStore = new InMemorySignalKeyStore();
     private InMemorySenderKeyStore senderKeyStore = new InMemorySenderKeyStore();
     private final Path signalDir;
@@ -322,6 +342,165 @@ public final class JaWaClient implements AutoCloseable {
     public JaWaClient(AuthStore store, Path signalDir) {
         this.store = store;
         this.signalDir = signalDir;
+        IdentityStore identityStore;
+        if (store instanceof IdentityStore persistent) {
+            identityStore = persistent;
+        } else if (signalDir != null) {
+            identityStore = new FileIdentityStore(signalDir.resolve("identity.kv"));
+        } else {
+            identityStore = new InMemoryIdentityStore();
+        }
+        this.identityManager = new IdentityManager(identityStore);
+        MessageSecretStore secretStore;
+        if (store instanceof MessageSecretStore persistent) {
+            secretStore = persistent;
+        } else if (signalDir != null) {
+            secretStore = new FileMessageSecretStore(
+                signalDir.resolve("message-secrets.kv"));
+        } else {
+            secretStore = new InMemoryMessageSecretStore();
+        }
+        this.messageSecrets = new MessageSecretManager(secretStore, identityManager);
+        syncLegacyLidMap();
+    }
+
+    /** Persisted LID mapping and tctoken lifecycle manager. */
+    public IdentityManager identity() { return identityManager; }
+
+    /** Persisted message-secret store and encrypted add-on decryptor. */
+    public MessageSecretManager messageSecrets() { return messageSecrets; }
+
+    /** Stored secret record for a message, resolving LID/PN sender forms. */
+    public Optional<MessageSecretRecord> messageSecret(
+            String chatJid, String senderJid, String msgId) {
+        return messageSecrets.find(chatJid, senderJid, msgId);
+    }
+
+    /** Own bare identity forms (PN first, then LID when known). */
+    public List<String> ownJids() {
+        LinkedHashSet<String> own = new LinkedHashSet<>();
+        if (creds != null) {
+            String pn = IdentityManager.bare(creds.meJid);
+            String lid = IdentityManager.bare(creds.meLid);
+            if (pn != null) own.add(pn);
+            if (lid != null) own.add(lid);
+        }
+        return List.copyOf(own);
+    }
+
+    private String ownJidFor(String peerJid) {
+        List<String> own = ownJids();
+        if (own.isEmpty()) return null;
+        boolean peerLid = IdentityManager.isLid(peerJid);
+        for (String candidate : own) {
+            if (IdentityManager.isLid(candidate) == peerLid) return candidate;
+        }
+        return own.get(0);
+    }
+
+    private boolean isOwnSender(String senderJid) {
+        String bare = IdentityManager.bare(senderJid);
+        return bare != null && ownJids().contains(bare);
+    }
+
+    /** Manually registers an authoritative LID to PN mapping. */
+    public boolean learnLidMapping(String lid, String pn) {
+        return learnLidMapping(lid, pn, LidMapping.Source.MANUAL);
+    }
+
+    public Optional<String> pnForLid(String lid) { return identityManager.pnForLid(lid); }
+
+    public Optional<String> lidForPn(String pn) { return identityManager.lidForPn(pn); }
+
+    public Optional<PrivacyToken> validPrivacyToken(String jid) {
+        return identityManager.validPrivacyToken(jid);
+    }
+
+    public int pruneExpiredPrivacyTokens() {
+        return identityManager.pruneExpiredPrivacyTokens();
+    }
+
+    private boolean learnLidMapping(String lid, String pn, LidMapping.Source source) {
+        boolean learned = identityManager.learnLidMapping(lid, pn, source);
+        if (learned) syncLegacyLidMap();
+        return learned;
+    }
+
+    private boolean learnIdentityPair(String a, String b, LidMapping.Source source) {
+        boolean learned = identityManager.learnPair(a, b, source);
+        if (learned) syncLegacyLidMap();
+        return learned;
+    }
+
+    private void syncLegacyLidMap() {
+        LID_TO_PN_MAP.clear();
+        LID_TO_PN_MAP.putAll(identityManager.lidToPnSnapshot());
+    }
+
+    private boolean isOwnJid(String jid) {
+        if (creds == null || jid == null) return false;
+        String bare = IdentityManager.bare(jid);
+        return bare != null && (bare.equals(IdentityManager.bare(creds.meJid))
+            || bare.equals(IdentityManager.bare(creds.meLid)));
+    }
+
+    private boolean privacyTokenEligible(String jid) {
+        return IdentityManager.isRegularUser(jid) && !isOwnJid(jid);
+    }
+
+    /**
+     * Requests trusted-contact token issuance for contacts whose sender-side
+     * bucket has rolled over. Returns how many contacts were requested.
+     */
+    public CompletableFuture<Integer> issuePrivacyTokens(Collection<String> jids) {
+        long now = System.currentTimeMillis() / 1000L;
+        List<String> targets = new ArrayList<>();
+        for (String jid : jids) {
+            if (!privacyTokenEligible(jid) || !identityManager.shouldIssuePrivacyToken(jid, now)) {
+                continue;
+            }
+            String key = identityManager.tokenStorageJid(jid);
+            if (key != null && privacyTokenIssuanceInFlight.add(key)) targets.add(jid);
+        }
+        if (targets.isEmpty()) return CompletableFuture.completedFuture(0);
+        String iqId = newIqId();
+        BinaryNode iq = PrivacyTokenStanzas.issueIq(iqId, targets, now, jid -> {
+            String bare = IdentityManager.bare(jid);
+            if (IdentityManager.isLid(bare)) {
+                return identityManager.pnForLid(bare).orElse(bare);
+            }
+            return bare;
+        });
+        return sendIqAsync(iq).handle((resp, err) -> {
+            try {
+                if (err != null || resp == null || "error".equals(resp.attr("type"))) {
+                    LOG.debug("Privacy token issuance failed for {}", targets);
+                    return 0;
+                }
+                for (var received : PrivacyTokenStanzas.parseIqResult(resp)) {
+                    identityManager.storePrivacyToken(
+                        received.jid(), received.token(), received.timestamp());
+                }
+                for (String target : targets) {
+                    identityManager.recordTokenIssuance(target, now);
+                }
+                return targets.size();
+            } finally {
+                for (String target : targets) {
+                    String key = identityManager.tokenStorageJid(target);
+                    if (key != null) privacyTokenIssuanceInFlight.remove(key);
+                }
+            }
+        });
+    }
+
+    private void issuePrivacyTokenAfterDm(String jid, Wa.Message msg) {
+        if (msg != null && msg.hasProtocolMessage()) return;
+        if (!privacyTokenEligible(jid)) return;
+        issuePrivacyTokens(List.of(jid)).exceptionally(err -> {
+            LOG.debug("Background privacy token issuance failed for {}", jid, err);
+            return 0;
+        });
     }
 
     /**
@@ -661,6 +840,10 @@ public final class JaWaClient implements AutoCloseable {
         }
 
         creds = store.load();
+        if (creds != null && creds.meLid != null && creds.meJid != null) {
+            learnLidMapping(creds.meLid, creds.meJid, LidMapping.Source.SELF);
+        }
+        identityManager.pruneExpiredPrivacyTokens();
         boolean isPairing = (creds == null || creds.account == null);
         if (creds == null) {
             creds = AuthCreds.generate();
@@ -1074,6 +1257,137 @@ public final class JaWaClient implements AutoCloseable {
             : sendDmMessage(chatJid, msg);
     }
 
+
+    /**
+     * Votes on a poll whose creation secret is stored. Selected options are
+     * option names; they are hashed and encrypted with the poll secret.
+     */
+    public CompletableFuture<String> sendPollVote(
+            String chatJid, String pollMsgId, String pollSenderJid,
+            List<String> selectedOptions) {
+        Optional<MessageSecretRecord> record =
+            messageSecrets.find(chatJid, pollSenderJid, pollMsgId);
+        if (record.isEmpty()) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                "message secret not found for poll " + pollMsgId));
+        }
+        String voter = ownJidFor(record.get().senderJid());
+        if (voter == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalStateException("not paired: own JID unknown"));
+        }
+        MessageSecretCrypto.Encrypted vote = MessageSecretCrypto.encryptPollVote(
+            record.get().secret(), pollMsgId, record.get().senderJid(), voter,
+            selectedOptions);
+        Wa.Message msg = MessageEncoder.pollVoteMessage(chatJid,
+            record.get().senderJid(), pollMsgId,
+            isOwnSender(record.get().senderJid()), vote,
+            System.currentTimeMillis());
+        return sendMessage(chatJid, msg);
+    }
+
+    /** Votes on a received (or own synced) poll creation message. */
+    public CompletableFuture<String> sendPollVote(
+            MessageReceiver.Decoded poll, List<String> selectedOptions) {
+        String chatJid = poll.chatJid();
+        if (!chatJid.endsWith("@g.us")) {
+            Jid j = Jid.parse(chatJid);
+            if (j != null) chatJid = j.user() + "@" + j.server();
+        }
+        return sendPollVote(chatJid, poll.msgId(), poll.senderJid(), selectedOptions);
+    }
+
+    /** Manually decrypts an encrypted add-on on a decoded message. */
+    public Optional<DecryptedAddon> decryptAddon(MessageReceiver.Decoded decoded) {
+        if (decoded == null || decoded.message() == null) return Optional.empty();
+        if (decoded.addon() != null) return Optional.of(decoded.addon());
+        return messageSecrets.decryptAddon(decoded.chatJid(),
+            decoded.senderJid(), ownJids(), decoded.message());
+    }
+
+    /**
+     * Sends an encrypted reaction targeting a message whose secret is stored.
+     * Plain {@link #sendReaction} remains the default WhatsApp behavior; this
+     * is for community announcement groups that use encReactionMessage.
+     */
+    public CompletableFuture<String> sendEncReaction(
+            String chatJid, String targetMsgId, String targetSenderJid,
+            String emoji) {
+        Optional<MessageSecretRecord> record =
+            messageSecrets.find(chatJid, targetSenderJid, targetMsgId);
+        if (record.isEmpty()) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                "message secret not found for " + targetMsgId));
+        }
+        String modifier = ownJidFor(record.get().senderJid());
+        if (modifier == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalStateException("not paired: own JID unknown"));
+        }
+        Wa.Message.ReactionMessage reaction = Wa.Message.ReactionMessage.newBuilder()
+            .setText(emoji == null ? "" : emoji)
+            .setSenderTimestampMs(System.currentTimeMillis())
+            .build();
+        MessageSecretCrypto.Encrypted enc = MessageSecretCrypto.encrypt(
+            MessageSecretCrypto.UseCase.ENC_REACTION, record.get().secret(),
+            targetMsgId, record.get().senderJid(), modifier,
+            reaction.toByteArray());
+        return sendMessage(chatJid, MessageEncoder.encReactionMessage(chatJid,
+            record.get().senderJid(), targetMsgId,
+            isOwnSender(record.get().senderJid()), enc));
+    }
+
+    /** Sends an encrypted comment targeting a message whose secret is stored. */
+    public CompletableFuture<String> sendEncComment(
+            String chatJid, String targetMsgId, String targetSenderJid,
+            Wa.Message comment) {
+        Optional<MessageSecretRecord> record =
+            messageSecrets.find(chatJid, targetSenderJid, targetMsgId);
+        if (record.isEmpty()) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                "message secret not found for " + targetMsgId));
+        }
+        String modifier = ownJidFor(record.get().senderJid());
+        if (modifier == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalStateException("not paired: own JID unknown"));
+        }
+        MessageSecretCrypto.Encrypted enc = MessageSecretCrypto.encrypt(
+            MessageSecretCrypto.UseCase.ENC_COMMENT, record.get().secret(),
+            targetMsgId, record.get().senderJid(), modifier,
+            comment.toByteArray());
+        return sendMessage(chatJid, MessageEncoder.encCommentMessage(chatJid,
+            record.get().senderJid(), targetMsgId,
+            isOwnSender(record.get().senderJid()), enc));
+    }
+
+    /**
+     * Sends a secret-encrypted edit of an own message whose secret is stored.
+     * Falls back to a plain protocol edit when no secret is known.
+     */
+    public CompletableFuture<String> sendSecretEdit(
+            String chatJid, String targetMsgId, String newText) {
+        String own = ownJidFor(chatJid);
+        Optional<MessageSecretRecord> record =
+            messageSecrets.find(chatJid, own, targetMsgId);
+        if (record.isEmpty() || own == null) {
+            return sendEdit(chatJid, targetMsgId, newText);
+        }
+        Wa.Message edited = Wa.Message.newBuilder()
+            .setProtocolMessage(Wa.Message.ProtocolMessage.newBuilder()
+                .setKey(MessageEncoder.messageKey(chatJid, own, targetMsgId, true))
+                .setType(Wa.Message.ProtocolMessage.Type.MESSAGE_EDIT)
+                .setEditedMessage(MessageEncoder.text(newText))
+                .setTimestampMs(System.currentTimeMillis()))
+            .build();
+        MessageSecretCrypto.Encrypted enc = MessageSecretCrypto.encrypt(
+            MessageSecretCrypto.UseCase.MESSAGE_EDIT, record.get().secret(),
+            targetMsgId, record.get().senderJid(), own, edited.toByteArray());
+        return sendMessage(chatJid, MessageEncoder.secretEncryptedMessage(chatJid,
+            record.get().senderJid(), targetMsgId, true,
+            Wa.Message.SecretEncryptedMessage.SecretEncType.MESSAGE_EDIT, enc));
+    }
+
     public CompletableFuture<String> sendLocation(
             String chatJid, double latitude, double longitude, String name, String address) {
         Wa.Message msg = MessageEncoder.locationMessage(latitude, longitude, name, address);
@@ -1183,9 +1497,14 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String> fetchProfilePictureUrl(String targetJid) {
         String iqId = newIqId();
+        List<BinaryNode> pictureChildren = privacyTokenEligible(targetJid)
+            ? identityManager.validPrivacyToken(targetJid)
+                .map(t -> List.of(PrivacyTokenStanzas.timestampedToken(t)))
+                .orElse(null)
+            : null;
         BinaryNode iq = new BinaryNode("iq",
             Map.of("to", targetJid, "type", "get", "xmlns", "w:profile:picture", "id", iqId),
-            List.of(new BinaryNode("picture", Map.of("type", "preview"), null)));
+            List.of(new BinaryNode("picture", Map.of("type", "preview"), pictureChildren)));
         return sendIqAsync(iq).thenApply(resp -> {
             var picNode = resp.child("picture");
             return picNode != null ? picNode.attr("url") : null;
@@ -1291,9 +1610,7 @@ public final class JaWaClient implements AutoCloseable {
                 String itemJid = item.attr("jid");
                 String pnJid = item.attr("pn_jid");
                 boolean active = "true".equalsIgnoreCase(item.attr("active"));
-                if (itemJid != null && itemJid.endsWith("@lid") && pnJid != null && pnJid.endsWith("@s.whatsapp.net")) {
-                    LID_TO_PN_MAP.put(itemJid, pnJid);
-                }
+                learnIdentityPair(itemJid, pnJid, LidMapping.Source.BLOCKLIST);
                 items.add(new BlocklistItem(itemJid, pnJid, active));
             }
         }
@@ -1370,6 +1687,7 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     public CompletableFuture<BinaryNode> deleteChat(String chatJid) {
+        messageSecrets.deleteChat(chatJid);
         String iqId = newIqId();
         BinaryNode item = new BinaryNode("chat", Map.of("jid", chatJid, "action", "delete"), null);
         BinaryNode iq = new BinaryNode("iq",
@@ -1379,6 +1697,7 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     public CompletableFuture<BinaryNode> clearChat(String chatJid) {
+        messageSecrets.deleteChat(chatJid);
         String iqId = newIqId();
         BinaryNode item = new BinaryNode("chat", Map.of("jid", chatJid, "action", "clear"), null);
         BinaryNode iq = new BinaryNode("iq",
@@ -1389,7 +1708,8 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String>
             sendDmMessage(String toUser, Wa.Message msg) {
-        final Wa.Message outboundMsg = wrapEphemeralIfNeeded(toUser, msg);
+        final Wa.Message outboundMsg = wrapEphemeralIfNeeded(toUser,
+            MessageEncoder.ensureMessageSecret(msg));
         String ownBareJid;
         if (toUser != null && toUser.endsWith("@lid") && creds.meLid != null && !creds.meLid.isBlank()) {
             Jid lidJid = Jid.parse(creds.meLid);
@@ -1415,7 +1735,7 @@ public final class JaWaClient implements AutoCloseable {
             String resolvedRoutingJid = toUser;
             String resolvedEncryptionLid = null;
             if (toUser != null && toUser.endsWith("@lid")) {
-                String mappedPn = LID_TO_PN_MAP.get(toUser);
+                String mappedPn = identityManager.pnForLid(toUser).orElse(null);
                 if (mappedPn != null && !mappedPn.isEmpty()) {
                     LOG.debug("DM dual-identity resolved: route via PN {} but encrypt via LID {}", mappedPn, toUser);
                     resolvedRoutingJid = mappedPn;
@@ -1454,10 +1774,20 @@ public final class JaWaClient implements AutoCloseable {
                 String msgId = generateMessageId();
                 messageSendLock.lock();
                 try {
+                    PrivacyToken privacyToken = privacyTokenEligible(toUser)
+                        && !outboundMsg.hasProtocolMessage()
+                        ? identityManager.validPrivacyToken(toUser).orElse(null)
+                        : null;
                     MessageSender.Result result = MessageSender.buildDualIdentityStanza(
                         protocolStore, creds, msgId, finalRoutingJid,
-                        allDeviceJids, encryptionDeviceJids, outboundMsg);
+                        allDeviceJids, encryptionDeviceJids, outboundMsg, privacyToken);
+                    if (privacyTokenEligible(toUser)) {
+                        pendingDmRecipients.put(msgId, toUser);
+                    }
                     send(result.stanza());
+                    messageSecrets.captureOwn(toUser, ownJids(), msgId,
+                        outboundMsg, System.currentTimeMillis() / 1000L);
+                    issuePrivacyTokenAfterDm(toUser, outboundMsg);
                     int ownCount = countOwnDevices(allDeviceJids, ownUser);
                     LOG.info("Sent message id={} to={} ({} device(s) total, {} own-companion DSM)",
                         msgId, finalRoutingJid, allDeviceJids.size(),
@@ -1562,7 +1892,8 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String>
             sendGroupMessage(String groupJid, Wa.Message msg) {
-        final Wa.Message outboundMsg = wrapEphemeralIfNeeded(groupJid, msg);
+        final Wa.Message outboundMsg = wrapEphemeralIfNeeded(groupJid,
+            MessageEncoder.ensureMessageSecret(msg));
         GroupListQuery.GroupInfo cached = groupCache.get(groupJid);
         CompletableFuture<GroupListQuery.GroupInfo> targetFuture =
             cached != null
@@ -1605,6 +1936,8 @@ public final class JaWaClient implements AutoCloseable {
                             groupPhashMap.put(groupJid, result.phash());
                         }
                         send(result.stanza());
+                        messageSecrets.captureOwn(groupJid, ownJids(), msgId,
+                            outboundMsg, System.currentTimeMillis() / 1000L);
                         LOG.info("Sent group message id={} to={} ({} participant device(s), SKDM to {}, phash={})",
                             msgId, groupJid, allDeviceJids.size(), result.skdmRecipients(), result.phash());
                         return msgId;
@@ -2021,10 +2354,13 @@ public final class JaWaClient implements AutoCloseable {
             boolean fromMe) {
         Wa.Message msg = MessageEncoder.revoke(
             chatJid, targetMsgId, targetParticipant, fromMe);
-        if (chatJid.endsWith("@g.us")) {
-            return sendGroupMessage(chatJid, msg);
-        }
-        return sendDmMessage(chatJid, msg);
+        CompletableFuture<String> sent = chatJid.endsWith("@g.us")
+            ? sendGroupMessage(chatJid, msg)
+            : sendDmMessage(chatJid, msg);
+        return sent.thenApply(id -> {
+            messageSecrets.deleteMessage(chatJid, targetMsgId);
+            return id;
+        });
     }
 
     public CompletableFuture<String> sendRevoke(
@@ -2321,6 +2657,8 @@ public final class JaWaClient implements AutoCloseable {
         LOG.debug("Sent USync device-list query id={} sid={} for {}", iqId, sid, missing);
         return sendIqAsync(q).thenApply(resp -> {
             LOG.debug("USync response: {}", resp);
+            UsyncQuery.parseLidMappings(resp).forEach((lid, pn) ->
+                learnLidMapping(lid, pn, LidMapping.Source.USYNC));
             var parsed = UsyncQuery.parseDeviceListResult(resp);
             for (var entry : parsed.entrySet()) {
                 deviceCache.put(entry.getKey(), entry.getValue());
@@ -2459,6 +2797,13 @@ public final class JaWaClient implements AutoCloseable {
         }
 
         if ("ack".equals(node.tag())) {
+            String ackId = node.attr("id");
+            String dmRecipient = ackId == null ? null : pendingDmRecipients.remove(ackId);
+            if (dmRecipient != null && "463".equals(node.attr("error"))) {
+                LOG.warn("DM to {} rejected with 463; issuing privacy token for future sends",
+                    dmRecipient);
+                issuePrivacyTokens(List.of(dmRecipient));
+            }
             String from = node.attr("from");
             String phash = node.attr("phash");
             if (from != null && phash != null && !phash.isEmpty()) {
@@ -2484,6 +2829,14 @@ public final class JaWaClient implements AutoCloseable {
             if ("notification".equals(node.tag())) {
                 String type = node.attr("type");
                 String from = node.attr("from");
+                if ("privacy_token".equals(type)) {
+                    learnIdentityPair(node.attr("sender_lid"), from,
+                        LidMapping.Source.SERVER_NOTIFICATION);
+                    for (var received : PrivacyTokenStanzas.parseNotification(node)) {
+                        identityManager.storePrivacyToken(
+                            received.jid(), received.token(), received.timestamp());
+                    }
+                }
                 if ("devices".equals(type) && from != null) {
                     deviceCache.remove(from);
                     Jid j = Jid.parse(from);
@@ -2547,6 +2900,9 @@ public final class JaWaClient implements AutoCloseable {
         if (pairSuccess != null) {
             BinaryNode reply = pair.handlePairSuccess(node);
             send(reply);
+            if (creds.meLid != null && creds.meJid != null) {
+                learnLidMapping(creds.meLid, creds.meJid, LidMapping.Source.SELF);
+            }
             store.save(creds);
             listener.onPaired(creds.meJid, creds.pushName, creds.platform);
 
@@ -2585,6 +2941,13 @@ public final class JaWaClient implements AutoCloseable {
         try {
             MessageReceiver.Decoded decoded =
                 MessageReceiver.decode(message, protocolStore, senderKeyStore);
+            if (decoded.encType() != null && decoded.message() != null) {
+                learnIdentityPair(message.attr("from"), message.attr("sender_pn"),
+                    LidMapping.Source.AUTHENTICATED_MESSAGE);
+                learnIdentityPair(message.attr("participant"),
+                    message.attr("participant_pn"),
+                    LidMapping.Source.AUTHENTICATED_MESSAGE);
+            }
             if (decoded.message() != null) {
                 if (decoded.message().hasProtocolMessage()) {
                     var proto = decoded.message().getProtocolMessage();
@@ -2602,6 +2965,35 @@ public final class JaWaClient implements AutoCloseable {
                         if (chat != null) {
                             setChatEphemeralTimer(chat, exp);
                         }
+                    }
+                }
+            }
+            if (decoded.message() != null && decoded.msgId() != null) {
+                String chatJid = decoded.chatJid();
+                long ts = decoded.timestamp() > 0 ? decoded.timestamp()
+                    : System.currentTimeMillis() / 1000L;
+                if (isOwnSender(decoded.senderJid())) {
+                    messageSecrets.captureOwn(chatJid, ownJids(),
+                        decoded.msgId(), decoded.message(), ts);
+                } else {
+                    messageSecrets.capture(chatJid, decoded.senderJid(),
+                        decoded.msgId(), decoded.message(), ts);
+                }
+                Wa.Message inner = MessageSecretManager.unwrap(decoded.message());
+                if (inner != null && inner.hasProtocolMessage()
+                        && inner.getProtocolMessage().getType()
+                            == Wa.Message.ProtocolMessage.Type.REVOKE
+                        && inner.getProtocolMessage().hasKey()) {
+                    messageSecrets.deleteMessage(chatJid,
+                        inner.getProtocolMessage().getKey().getId());
+                }
+                Optional<DecryptedAddon> addon = messageSecrets.decryptAddon(
+                    chatJid, decoded.senderJid(), ownJids(), decoded.message());
+                if (addon.isPresent()) {
+                    decoded = decoded.withAddon(addon.get());
+                    if (addon.get().message() != null) {
+                        messageSecrets.capture(chatJid, decoded.senderJid(),
+                            decoded.msgId(), addon.get().message(), ts);
                     }
                 }
             }
@@ -2889,7 +3281,14 @@ public final class JaWaClient implements AutoCloseable {
         } else {
             child = new BinaryNode("paused", Map.of(), null);
         }
-        BinaryNode stanza = new BinaryNode("chatstate", Map.of("to", chatJid), List.of(child));
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put("to", chatJid);
+        if (creds != null) {
+            String from = chatJid != null && chatJid.endsWith("@lid") && creds.meLid != null
+                ? IdentityManager.bare(creds.meLid) : IdentityManager.bare(creds.meJid);
+            if (from != null) attrs.put("from", from);
+        }
+        BinaryNode stanza = new BinaryNode("chatstate", attrs, List.of(child));
         send(stanza);
         LOG.debug("Sent chat presence state={} to={}", state, chatJid);
     }
@@ -2904,10 +3303,15 @@ public final class JaWaClient implements AutoCloseable {
 
     public void subscribePresence(String jid) {
         if (jid == null) return;
+        List<BinaryNode> children = privacyTokenEligible(jid)
+            ? identityManager.validPrivacyToken(jid)
+                .map(t -> List.of(PrivacyTokenStanzas.timestampedToken(t)))
+                .orElse(null)
+            : null;
         BinaryNode stanza = new BinaryNode("presence", Map.of(
             "type", "subscribe",
             "to", jid
-        ), null);
+        ), children);
         send(stanza);
         LOG.debug("Sent presence subscribe to={}", jid);
     }
@@ -2915,9 +3319,14 @@ public final class JaWaClient implements AutoCloseable {
     public CompletableFuture<ProfilePictureInfo> getProfilePictureInfo(String targetJid, boolean preview) {
         String iqId = newIqId();
         String type = preview ? "preview" : "image";
+        List<BinaryNode> pictureChildren = privacyTokenEligible(targetJid)
+            ? identityManager.validPrivacyToken(targetJid)
+                .map(t -> List.of(PrivacyTokenStanzas.timestampedToken(t)))
+                .orElse(null)
+            : null;
         BinaryNode iq = new BinaryNode("iq",
             Map.of("to", targetJid, "type", "get", "xmlns", "w:profile:picture", "id", iqId),
-            List.of(new BinaryNode("picture", Map.of("type", type, "query", "url"), null)));
+            List.of(new BinaryNode("picture", Map.of("type", type, "query", "url"), pictureChildren)));
         return sendIqAsync(iq).thenApply(resp -> {
             BinaryNode pic = resp.child("picture");
             if (pic == null) return null;
@@ -3077,14 +3486,15 @@ public final class JaWaClient implements AutoCloseable {
             getUserInfo(Collection<String> targetJids) {
         String iqId = newIqId();
         String sid = newIqId();
-        BinaryNode q = UsyncQuery.buildUserInfoQuery(iqId, sid, targetJids);
+        BinaryNode q = UsyncQuery.buildUserInfoQuery(iqId, sid, targetJids,
+            jid -> privacyTokenEligible(jid)
+                ? identityManager.validPrivacyToken(jid) : Optional.empty());
         LOG.debug("Sent user-info query id={} for {} jids", iqId, targetJids.size());
         return sendIqAsync(q).thenApply(resp -> {
             var map = UsyncQuery.parseUserInfoResult(resp);
             for (var entry : map.entrySet()) {
-                if (entry.getValue().lid() != null && !entry.getValue().lid().isEmpty()) {
-                    LID_TO_PN_MAP.put(entry.getValue().lid(), entry.getKey());
-                }
+                learnIdentityPair(entry.getKey(), entry.getValue().lid(),
+                    LidMapping.Source.USYNC);
             }
             return map;
         });

@@ -1,11 +1,13 @@
 package id.jawa.client;
 
+import id.jawa.feature.messaging.DecryptedAddon;
 import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.feature.messaging.MessageReceiver;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.codec.BinaryNode;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -124,6 +126,61 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendPoll(String chatJid, String title, List<String> options, int selectableCount) {
         return client.sendPoll(chatJid, title, options, selectableCount);
+    }
+
+    /**
+     * Votes on a poll whose creation secret is stored.
+     *
+     * @param chatJid Chat containing the poll
+     * @param pollMsgId Poll creation message ID
+     * @param pollSenderJid Poll creator JID
+     * @param selectedOptions Selected option names
+     * @return CompletableFuture resolving to vote message ID
+     */
+    public CompletableFuture<String> sendPollVote(String chatJid, String pollMsgId,
+                                                  String pollSenderJid,
+                                                  List<String> selectedOptions) {
+        return client.sendPollVote(chatJid, pollMsgId, pollSenderJid, selectedOptions);
+    }
+
+    /**
+     * Votes on a received poll creation message.
+     *
+     * @param poll Decoded poll creation message
+     * @param selectedOptions Selected option names
+     * @return CompletableFuture resolving to vote message ID
+     */
+    public CompletableFuture<String> sendPollVote(MessageReceiver.Decoded poll,
+                                                  List<String> selectedOptions) {
+        return client.sendPollVote(poll, selectedOptions);
+    }
+
+    /**
+     * Decrypts an encrypted add-on (poll vote, enc reaction/comment, event
+     * response, secret edit) when the parent secret is stored. Incoming
+     * messages already carry this in {@code decoded.addon()} when possible.
+     */
+    public Optional<DecryptedAddon> decryptAddon(MessageReceiver.Decoded decoded) {
+        return client.decryptAddon(decoded);
+    }
+
+    /** Sends an encrypted reaction to a message whose secret is stored. */
+    public CompletableFuture<String> sendEncReaction(String chatJid, String targetMsgId,
+                                                     String targetSenderJid, String emoji) {
+        return client.sendEncReaction(chatJid, targetMsgId, targetSenderJid, emoji);
+    }
+
+    /** Sends an encrypted comment to a message whose secret is stored. */
+    public CompletableFuture<String> sendEncComment(String chatJid, String targetMsgId,
+                                                    String targetSenderJid,
+                                                    Wa.Message comment) {
+        return client.sendEncComment(chatJid, targetMsgId, targetSenderJid, comment);
+    }
+
+    /** Sends a secret-encrypted edit, falling back to a plain edit. */
+    public CompletableFuture<String> sendSecretEdit(String chatJid, String targetMsgId,
+                                                    String newText) {
+        return client.sendSecretEdit(chatJid, targetMsgId, newText);
     }
 
     /**

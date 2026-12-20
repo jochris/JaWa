@@ -91,6 +91,16 @@ public final class MessageEncoder {
     public static Wa.Message pollMessage(String name,
                                          List<String> options,
                                          int selectableCount) {
+        return pollMessage(name, options, selectableCount, Bytes.random(32));
+    }
+
+    public static Wa.Message pollMessage(String name,
+                                         List<String> options,
+                                         int selectableCount,
+                                         byte[] messageSecret) {
+        if (messageSecret == null || messageSecret.length != 32) {
+            throw new IllegalArgumentException("messageSecret must be 32 bytes");
+        }
         Wa.Message.PollCreationMessage.Builder pcm = Wa.Message.PollCreationMessage.newBuilder()
             .setName(name)
             .setSelectableOptionsCount(selectableCount);
@@ -99,7 +109,7 @@ public final class MessageEncoder {
                 .setOptionName(opt).build());
         }
         Wa.MessageContextInfo mci = Wa.MessageContextInfo.newBuilder()
-            .setMessageSecret(ByteString.copyFrom(Bytes.random(32)))
+            .setMessageSecret(ByteString.copyFrom(messageSecret))
             .build();
         Wa.Message.Builder mb = Wa.Message.newBuilder().setMessageContextInfo(mci);
         if (selectableCount == 1) {
@@ -108,6 +118,96 @@ public final class MessageEncoder {
             mb.setPollCreationMessage(pcm.build());
         }
         return mb.build();
+    }
+
+    /**
+     * Adds a random message secret to poll/event creations that lack one, so
+     * encrypted votes/responses/edits can be decrypted later. Other messages
+     * are returned unchanged.
+     */
+    public static Wa.Message ensureMessageSecret(Wa.Message message) {
+        if (message == null) return null;
+        Wa.Message inner = MessageSecretManager.unwrap(message);
+        boolean needsSecret = MessageSecretManager.pollOf(inner) != null
+            || inner.hasEventMessage();
+        if (!needsSecret || MessageSecretManager.secretOf(message) != null
+                || MessageSecretManager.secretOf(inner) != null) {
+            return message;
+        }
+        Wa.MessageContextInfo.Builder mci = message.hasMessageContextInfo()
+            ? message.getMessageContextInfo().toBuilder()
+            : Wa.MessageContextInfo.newBuilder();
+        mci.setMessageSecret(ByteString.copyFrom(Bytes.random(32)));
+        return message.toBuilder().setMessageContextInfo(mci.build()).build();
+    }
+
+    public static Wa.MessageKey messageKey(String chatJid, String senderJid,
+                                           String msgId, boolean fromMe) {
+        Wa.MessageKey.Builder key = Wa.MessageKey.newBuilder()
+            .setRemoteJid(chatJid)
+            .setFromMe(fromMe)
+            .setId(msgId);
+        if (chatJid != null && chatJid.endsWith("@g.us")
+                && senderJid != null && !senderJid.isBlank()) {
+            key.setParticipant(senderJid);
+        }
+        return key.build();
+    }
+
+    public static Wa.Message pollVoteMessage(
+            String chatJid, String pollSenderJid, String pollMsgId,
+            boolean pollFromMe, MessageSecretCrypto.Encrypted vote,
+            long timestampMs) {
+        Wa.Message.PollUpdateMessage update = Wa.Message.PollUpdateMessage.newBuilder()
+            .setPollCreationMessageKey(
+                messageKey(chatJid, pollSenderJid, pollMsgId, pollFromMe))
+            .setVote(Wa.Message.PollEncValue.newBuilder()
+                .setEncPayload(ByteString.copyFrom(vote.encPayload()))
+                .setEncIv(ByteString.copyFrom(vote.encIv()))
+                .build())
+            .setSenderTimestampMs(timestampMs)
+            .build();
+        return Wa.Message.newBuilder().setPollUpdateMessage(update).build();
+    }
+
+    public static Wa.Message encReactionMessage(
+            String chatJid, String targetSenderJid, String targetMsgId,
+            boolean targetFromMe, MessageSecretCrypto.Encrypted enc) {
+        Wa.Message.EncReactionMessage reaction = Wa.Message.EncReactionMessage.newBuilder()
+            .setTargetMessageKey(
+                messageKey(chatJid, targetSenderJid, targetMsgId, targetFromMe))
+            .setEncPayload(ByteString.copyFrom(enc.encPayload()))
+            .setEncIv(ByteString.copyFrom(enc.encIv()))
+            .build();
+        return Wa.Message.newBuilder().setEncReactionMessage(reaction).build();
+    }
+
+    public static Wa.Message encCommentMessage(
+            String chatJid, String targetSenderJid, String targetMsgId,
+            boolean targetFromMe, MessageSecretCrypto.Encrypted enc) {
+        Wa.Message.EncCommentMessage comment = Wa.Message.EncCommentMessage.newBuilder()
+            .setTargetMessageKey(
+                messageKey(chatJid, targetSenderJid, targetMsgId, targetFromMe))
+            .setEncPayload(ByteString.copyFrom(enc.encPayload()))
+            .setEncIv(ByteString.copyFrom(enc.encIv()))
+            .build();
+        return Wa.Message.newBuilder().setEncCommentMessage(comment).build();
+    }
+
+    public static Wa.Message secretEncryptedMessage(
+            String chatJid, String targetSenderJid, String targetMsgId,
+            boolean targetFromMe,
+            Wa.Message.SecretEncryptedMessage.SecretEncType type,
+            MessageSecretCrypto.Encrypted enc) {
+        Wa.Message.SecretEncryptedMessage secret =
+            Wa.Message.SecretEncryptedMessage.newBuilder()
+                .setTargetMessageKey(
+                    messageKey(chatJid, targetSenderJid, targetMsgId, targetFromMe))
+                .setEncPayload(ByteString.copyFrom(enc.encPayload()))
+                .setEncIv(ByteString.copyFrom(enc.encIv()))
+                .setSecretEncType(type)
+                .build();
+        return Wa.Message.newBuilder().setSecretEncryptedMessage(secret).build();
     }
 
     public static Wa.Message textWithMentions(String body, List<String> mentionedBareJids) {

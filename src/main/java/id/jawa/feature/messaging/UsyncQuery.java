@@ -1,6 +1,7 @@
 package id.jawa.feature.messaging;
 
-import id.jawa.client.JaWaClient;
+import id.jawa.domain.model.PrivacyToken;
+import id.jawa.feature.identity.PrivacyTokenStanzas;
 import id.jawa.domain.model.ContactStatus;
 import id.jawa.domain.model.DeviceInfo;
 import id.jawa.domain.model.Jid;
@@ -13,6 +14,8 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
 
 public final class UsyncQuery {
 
@@ -64,24 +67,6 @@ public final class UsyncQuery {
             String jid = user.attr("jid");
             if (jid == null) continue;
 
-            BinaryNode lidNode = user.child("lid");
-            if (lidNode != null) {
-                String lidVal = lidNode.attr("val");
-                if (lidVal != null && !lidVal.isBlank()) {
-                    Jid jidParsed = Jid.parse(jid);
-                    Jid valParsed = Jid.parse(lidVal);
-                    if (jidParsed != null && valParsed != null) {
-                        String jidBare = jidParsed.user() + "@" + jidParsed.server();
-                        String valBare = valParsed.user() + "@" + valParsed.server();
-                        if (jidBare.endsWith("@lid") && valBare.endsWith("@s.whatsapp.net")) {
-                            JaWaClient.LID_TO_PN_MAP.put(jidBare, valBare);
-                        } else if (jidBare.endsWith("@s.whatsapp.net") && valBare.endsWith("@lid")) {
-                            JaWaClient.LID_TO_PN_MAP.put(valBare, jidBare);
-                        }
-                    }
-                }
-            }
-
             BinaryNode devices = user.child("devices");
             BinaryNode deviceList = devices == null ? null : devices.child("device-list");
             List<DeviceInfo> dl = new ArrayList<>();
@@ -96,6 +81,29 @@ public final class UsyncQuery {
                 }
             }
             out.put(jid, dl);
+        }
+        return out;
+    }
+
+    /** Returns LID/PN pairs from a USync result without mutating global state. */
+    public static Map<String, String> parseLidMappings(BinaryNode resultIq) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (resultIq == null || !"result".equals(resultIq.attr("type"))) return out;
+        BinaryNode usync = resultIq.child("usync");
+        BinaryNode list = usync == null ? null : usync.child("list");
+        if (list == null) return out;
+        for (BinaryNode user : list.children("user")) {
+            String jid = user.attr("jid");
+            BinaryNode lidNode = user.child("lid");
+            String val = lidNode == null ? null : lidNode.attr("val");
+            if (jid == null || val == null) continue;
+            Jid a = Jid.parse(jid);
+            Jid b = Jid.parse(val);
+            if (a == null || b == null) continue;
+            String aBare = a.user() + "@" + a.server();
+            String bBare = b.user() + "@" + b.server();
+            if (aBare.endsWith("@lid") && bBare.endsWith("@s.whatsapp.net")) out.put(aBare, bBare);
+            if (aBare.endsWith("@s.whatsapp.net") && bBare.endsWith("@lid")) out.put(bBare, aBare);
         }
         return out;
     }
@@ -153,18 +161,27 @@ public final class UsyncQuery {
     }
 
     public static BinaryNode buildUserInfoQuery(String iqId, String sid, Collection<String> targetJids) {
+        return buildUserInfoQuery(iqId, sid, targetJids, jid -> Optional.empty());
+    }
+
+    public static BinaryNode buildUserInfoQuery(String iqId, String sid, Collection<String> targetJids,
+                                                Function<String, Optional<PrivacyToken>> tokenProvider) {
         List<BinaryNode> userNodes = new ArrayList<>(targetJids.size());
         for (String j : targetJids) {
-            userNodes.add(new BinaryNode("user", Map.of("jid", j), null));
+            Optional<PrivacyToken> token = tokenProvider.apply(j);
+            List<BinaryNode> children = token
+                .map(t -> List.of(PrivacyTokenStanzas.messageToken(t)))
+                .orElse(null);
+            userNodes.add(new BinaryNode("user", Map.of("jid", j), children));
         }
 
         BinaryNode usync = new BinaryNode("usync",
             Map.of(
                 "sid",     sid,
-                "mode",    "query",
+                "mode",    "full",
                 "last",    "true",
                 "index",   "0",
-                "context", "interactive"
+                "context", "background"
             ),
             List.of(
                 new BinaryNode("query", Map.of(), List.of(

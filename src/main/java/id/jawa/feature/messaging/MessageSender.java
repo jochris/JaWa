@@ -4,6 +4,8 @@ package id.jawa.feature.messaging;
 import com.google.protobuf.InvalidProtocolBufferException;
 import id.jawa.domain.model.AuthCreds;
 import id.jawa.domain.model.Jid;
+import id.jawa.domain.model.PrivacyToken;
+import id.jawa.feature.identity.PrivacyTokenStanzas;
 import id.jawa.feature.signal.JaWaProtocolStore;
 import id.jawa.feature.signal.SessionBootstrap;
 import id.jawa.proto.Wa;
@@ -119,6 +121,18 @@ public final class MessageSender {
                                                   List<String> wireDeviceJids,
                                                   List<String> encryptionDeviceJids,
                                                   Wa.Message message) {
+        return buildDualIdentityStanza(store, creds, msgId, recipientBareJid,
+            wireDeviceJids, encryptionDeviceJids, message, null);
+    }
+
+    public static Result buildDualIdentityStanza(JaWaProtocolStore store,
+                                                  AuthCreds creds,
+                                                  String msgId,
+                                                  String recipientBareJid,
+                                                  List<String> wireDeviceJids,
+                                                  List<String> encryptionDeviceJids,
+                                                  Wa.Message message,
+                                                  PrivacyToken privacyToken) {
         Objects.requireNonNull(store);
         Objects.requireNonNull(creds);
         Objects.requireNonNull(message);
@@ -198,6 +212,9 @@ public final class MessageSender {
         if (includeDeviceIdentity && creds.account != null) {
             byte[] deviceIdentity = encodeDeviceIdentityForSend(creds.account);
             outer.add(new BinaryNode("device-identity", Map.of(), deviceIdentity));
+        }
+        if (privacyToken != null && privacyToken.hasToken()) {
+            outer.add(PrivacyTokenStanzas.messageToken(privacyToken));
         }
         BinaryNode biz = BizNode.buildIfNeeded(message);
         if (biz != null) outer.add(biz);
