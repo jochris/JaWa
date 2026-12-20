@@ -1,11 +1,17 @@
 package id.jawa.client;
 
+import id.jawa.domain.model.NewsletterAdminInfo;
+import id.jawa.domain.model.NewsletterAdminInvite;
+import id.jawa.domain.model.NewsletterFollower;
 import id.jawa.domain.model.NewsletterMessage;
 import id.jawa.domain.model.NewsletterMetadata;
+import id.jawa.domain.model.NewsletterPollVoter;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.codec.BinaryNode;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -188,5 +194,102 @@ public final class NewsletterService {
      */
     public CompletableFuture<Void> acceptNewsletterTOSNotice() {
         return client.acceptTOSNotice("20601218", "5");
+    }
+
+    /** Creates a channel owned by the current account (TOS auto-accepted). */
+    public CompletableFuture<NewsletterMetadata> create(String name, String description, byte[] pictureJpeg) {
+        return client.createNewsletter(name, description, pictureJpeg);
+    }
+
+    public CompletableFuture<NewsletterMetadata> create(String name, String description) {
+        return client.createNewsletter(name, description);
+    }
+
+    /** Edits channel fields; null leaves a field untouched. */
+    public CompletableFuture<NewsletterMetadata> update(String newsletterJid, String name,
+            String description, byte[] pictureJpeg, boolean removePicture,
+            String reactionCodesSetting) {
+        return client.updateNewsletter(newsletterJid, name, description,
+            pictureJpeg, removePicture, reactionCodesSetting);
+    }
+
+    public CompletableFuture<Void> delete(String newsletterJid) {
+        return client.deleteNewsletter(newsletterJid);
+    }
+
+    public CompletableFuture<NewsletterAdminInfo> adminInfo(String newsletterJid) {
+        return client.getNewsletterAdminInfo(newsletterJid);
+    }
+
+    public CompletableFuture<Set<String>> adminCapabilities(String newsletterJid) {
+        return client.getNewsletterAdminCapabilities(newsletterJid);
+    }
+
+    public CompletableFuture<List<NewsletterFollower>> followers(String newsletterJid, int count) {
+        return client.getNewsletterFollowers(newsletterJid, count);
+    }
+
+    public CompletableFuture<List<String>> pendingAdminInvites(String newsletterJid) {
+        return client.getNewsletterPendingAdminInvites(newsletterJid);
+    }
+
+    public CompletableFuture<NewsletterAdminInvite> inviteAdmin(String newsletterJid, String userJid) {
+        return client.inviteNewsletterAdmin(newsletterJid, userJid);
+    }
+
+    public CompletableFuture<Void> acceptAdminInvite(String newsletterJid) {
+        return client.acceptNewsletterAdminInvite(newsletterJid);
+    }
+
+    public CompletableFuture<Void> revokeAdminInvite(String newsletterJid, String userJid) {
+        return client.revokeNewsletterAdminInvite(newsletterJid, userJid);
+    }
+
+    public CompletableFuture<Void> demoteAdmin(String newsletterJid, String userJid) {
+        return client.demoteNewsletterAdmin(newsletterJid, userJid);
+    }
+
+    public CompletableFuture<Void> changeOwner(String newsletterJid, String userJid) {
+        return client.changeNewsletterOwner(newsletterJid, userJid);
+    }
+
+    /** Publishes a poll to the channel. */
+    public CompletableFuture<String> sendPoll(String newsletterJid, String name,
+            List<String> options, int selectableCount) {
+        return client.sendNewsletterPoll(newsletterJid, name, options, selectableCount);
+    }
+
+    /** Votes on a channel poll by option names. */
+    public CompletableFuture<String> votePoll(String newsletterJid, long parentServerId,
+            List<String> selectedOptions) {
+        return client.voteNewsletterPoll(newsletterJid, parentServerId, selectedOptions);
+    }
+
+    public CompletableFuture<Map<String, List<NewsletterPollVoter>>> pollVoters(
+            String newsletterJid, long serverId, String optionName, int limit) {
+        return client.getNewsletterPollVoters(newsletterJid, serverId, optionName, limit);
+    }
+
+    public CompletableFuture<Map<String, List<String>>> reactionSenders(
+            String newsletterJid, long serverId) {
+        return client.getNewsletterReactionSenders(newsletterJid, serverId);
+    }
+
+    /**
+     * Uploads plaintext media to the newsletter MMS endpoint and publishes it.
+     * Kind is image, video, gif, audio, ptt, ptv, document, or sticker.
+     */
+    public CompletableFuture<String> sendMedia(String newsletterJid, byte[] bytes,
+            String mediaKind, String mimetype, String caption) {
+        return client.sendNewsletterMedia(newsletterJid, bytes, mediaKind, mimetype, caption);
+    }
+
+    public CompletableFuture<String> editMessage(String newsletterJid, String originalMsgId,
+            Wa.Message msg) {
+        return client.editNewsletterMessage(newsletterJid, originalMsgId, msg);
+    }
+
+    public CompletableFuture<String> revokeMessage(String newsletterJid, String originalMsgId) {
+        return client.revokeNewsletterMessage(newsletterJid, originalMsgId);
     }
 }

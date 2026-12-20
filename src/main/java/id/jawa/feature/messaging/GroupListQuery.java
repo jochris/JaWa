@@ -19,11 +19,33 @@ public final class GroupListQuery {
         String owner,
         List<String> participantJids,
         boolean isEphemeral,
-        int ephemeralExpiration
+        int ephemeralExpiration,
+        boolean isCommunity,
+        String linkedParentJid,
+        boolean defaultSubGroup,
+        boolean generalChat,
+        boolean hiddenGroup,
+        String defaultMembershipApprovalMode,
+        boolean allowNonAdminSubGroupCreation,
+        boolean membershipApprovalMode,
+        String memberAddMode,
+        boolean announce,
+        boolean locked
     ) {
         public GroupInfo(String jid, String subject, long creationTimestamp, long subjectTimestamp, String owner, List<String> participantJids) {
             this(jid, subject, creationTimestamp, subjectTimestamp, owner, participantJids, false, 0);
         }
+
+        public GroupInfo(String jid, String subject, long creationTimestamp, long subjectTimestamp,
+                         String owner, List<String> participantJids,
+                         boolean isEphemeral, int ephemeralExpiration) {
+            this(jid, subject, creationTimestamp, subjectTimestamp, owner, participantJids,
+                isEphemeral, ephemeralExpiration, false, null, false, false, false,
+                null, false, false, null, false, false);
+        }
+
+        /** True for the community announcement (default) subgroup. */
+        public boolean isCommunityAnnounce() { return defaultSubGroup; }
     }
 
     public static BinaryNode buildQuery(String iqId) {
@@ -78,7 +100,22 @@ public final class GroupListQuery {
             isEphemeral = true;
             ephemeralExpiration = (int) parseLong(ephNode.attr("expiration"), 0);
         }
-        return new GroupInfo(groupJid, subject, creation, subjectTs, creator, participants, isEphemeral, ephemeralExpiration);
+        BinaryNode parent = g.child("parent");
+        BinaryNode linkedParent = g.child("linked_parent");
+        BinaryNode memberAdd = g.child("member_add_mode");
+        return new GroupInfo(groupJid, subject, creation, subjectTs, creator, participants,
+            isEphemeral, ephemeralExpiration,
+            parent != null,
+            linkedParent == null ? null : linkedParent.attr("jid"),
+            g.child("default_sub_group") != null,
+            g.child("general_chat") != null,
+            g.child("hidden_group") != null,
+            parent == null ? null : parent.attr("default_membership_approval_mode"),
+            g.child("allow_non_admin_sub_group_creation") != null,
+            g.child("membership_approval_mode") != null,
+            memberAdd == null ? null : memberAdd.textContent(),
+            g.child("announcement") != null,
+            g.child("locked") != null);
     }
 
     public static List<GroupInfo> parseResponse(BinaryNode iqResponse) {

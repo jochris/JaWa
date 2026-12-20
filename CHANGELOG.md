@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add community management: `createCommunity` (description, default membership approval mode, allow non-admin subgroup creation, general chat options), `createCommunityGroup` for visible/hidden subgroups, `getAnnouncementGroup` for the server-created default subgroup, hidden-aware `linkGroup`, and membership settings (`setCommunityJoinApprovalMode`, `setCommunityMemberAddMode`, `setCommunityAllowNonAdminSubGroupCreation`, community join-request listing/approval). `CommunitySubGroup` now reports `hidden` and `generalChat`; `GroupInfo` classifies parent/linked/default/general/hidden groups and parses membership setting nodes.
+
+
+- Add newsletter channel administration: create (creation TOS auto-accepted), update name/description/picture/reaction setting, and delete channels via current MEX operations; admin info/capabilities, follower listing, pending admin invites, invite/accept/revoke admin, demote admin, and change owner.
+- Add newsletter polls: publish poll creations (`type="poll"` with `polltype="creation"` meta), vote by option names or raw vote hashes, and fetch poll voters and reaction senders via MEX. Add channel post edit and admin revoke stanzas.
+- Fix newsletter media to the plaintext endpoint: uploads go to `/newsletter/newsletter-*` MMS paths unencrypted, publish as `type="media"` with `mediatype` on the plaintext child and the upload handle as `media_id`, and carry no media key. Generic `sendImage`/`sendVideo`/`sendAudio`/`sendDocument`/`sendSticker`/`sendPoll` to a `@newsletter` JID now route through this path instead of Signal-encrypting.
+- Update stale newsletter MEX operation IDs (join/leave/mute/fetch) to the current operation set and parse MEX responses with a real JSON parser instead of substring extraction.
+
 - Add Shortcake passkey-gated linking: `passkey_prologue_request` handling with inline or IQ-fetched WebAuthn request options, ADV-secret handoff proof with secret rotation, commit-reveal prologue, `crsc_continuation` nonce reveal and verification code, and AES-GCM encrypted pairing request. The WebAuthn assertion is delegated to an application `passkeyAssertionSigner` callback (no headless bypass), with `onPasskeyRequest`/`onPasskeyConfirmation`/`onPasskeyError` listener callbacks and manual `sendPasskeyResponse`/`sendPasskeyConfirmation` for applications that drive the ceremony themselves.
 
 - Add history sync: `HISTORY_SYNC_NOTIFICATION` chunks from the primary phone are downloaded (inline payload or encrypted `WhatsApp History Keys` media blob), zlib-inflated, decoded, deduplicated, and dispatched through `Listener.onHistorySync`, with `autoHistorySyncDownload` to opt out and `downloadHistorySync` for manual handling.

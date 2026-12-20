@@ -2,6 +2,7 @@ package id.jawa.client;
 
 import id.jawa.domain.model.CommunitySubGroup;
 import id.jawa.domain.model.GroupJoinRequest;
+import id.jawa.feature.community.CommunityStanzas;
 import id.jawa.feature.messaging.GroupAction;
 import id.jawa.feature.messaging.GroupListQuery;
 import id.jawa.protocol.codec.BinaryNode;
@@ -278,6 +279,55 @@ public final class GroupService {
     }
 
     /**
+     * Creates a WhatsApp Community. The announcement subgroup is created by
+     * the server automatically.
+     *
+     * @param subject Community name
+     * @param description Community description, or null
+     * @return CompletableFuture resolving to the community JID
+     */
+    public CompletableFuture<String> createCommunity(String subject, String description) {
+        return client.createCommunity(subject, description);
+    }
+
+    /**
+     * Creates a WhatsApp Community with explicit membership options.
+     *
+     * @param subject Community name
+     * @param options Description, approval, subgroup creation, general chat
+     * @return CompletableFuture resolving to the community JID
+     */
+    public CompletableFuture<String> createCommunity(
+            String subject, CommunityStanzas.CreateOptions options) {
+        return client.createCommunity(subject, options);
+    }
+
+    /**
+     * Creates a subgroup already linked to a community.
+     *
+     * @param subject Subgroup name
+     * @param participants Initial participant JIDs
+     * @param communityJid Parent community JID
+     * @param hidden Hide from the community group list for non-members
+     * @return CompletableFuture resolving to the subgroup JID
+     */
+    public CompletableFuture<String> createCommunityGroup(
+            String subject, List<String> participants,
+            String communityJid, boolean hidden) {
+        return client.createCommunityGroup(subject, participants, communityJid, hidden);
+    }
+
+    /**
+     * Fetches the community announcement group (default subgroup), or null.
+     *
+     * @param communityJid Community JID
+     * @return CompletableFuture resolving to the announcement subgroup
+     */
+    public CompletableFuture<CommunitySubGroup> getAnnouncementGroup(String communityJid) {
+        return client.getAnnouncementGroup(communityJid);
+    }
+
+    /**
      * Fetches child discussion subgroups linked under a WhatsApp Community.
      *
      * @param communityJid Community group JID
@@ -317,6 +367,79 @@ public final class GroupService {
      */
     public CompletableFuture<Void> unlinkGroup(String communityJid, String childGroupJid) {
         return client.unlinkGroup(communityJid, childGroupJid);
+    }
+
+    /**
+     * Links an existing group under a community with a visibility choice.
+     *
+     * @param communityJid Parent Community JID
+     * @param childGroupJid Discussion group JID to link
+     * @param hidden Hide from the community group list for non-members
+     * @return CompletableFuture completing when linked
+     */
+    public CompletableFuture<Void> linkGroup(
+            String communityJid, String childGroupJid, boolean hidden) {
+        return client.linkGroup(communityJid, childGroupJid, hidden);
+    }
+
+    /**
+     * Membership setting: whether non-admin members may create subgroups.
+     *
+     * @param communityJid Community JID
+     * @param allow True to allow member subgroup creation
+     * @return CompletableFuture completing when updated
+     */
+    public CompletableFuture<Void> setCommunityAllowNonAdminSubGroupCreation(
+            String communityJid, boolean allow) {
+        return client.setCommunityAllowNonAdminSubGroupCreation(communityJid, allow);
+    }
+
+    /**
+     * Membership setting: admin approval required to join the community.
+     *
+     * @param communityJid Community JID
+     * @param approvalRequired True to require approval
+     * @return CompletableFuture completing when updated
+     */
+    public CompletableFuture<Void> setCommunityJoinApprovalMode(
+            String communityJid, boolean approvalRequired) {
+        return client.setCommunityJoinApprovalMode(communityJid, approvalRequired);
+    }
+
+    /**
+     * Membership setting: only admins may add members to the community.
+     *
+     * @param communityJid Community JID
+     * @param adminOnly True if only admins can add members
+     * @return CompletableFuture completing when updated
+     */
+    public CompletableFuture<Void> setCommunityMemberAddMode(
+            String communityJid, boolean adminOnly) {
+        return client.setCommunityMemberAddMode(communityJid, adminOnly);
+    }
+
+    /**
+     * Pending community join requests awaiting admin approval.
+     *
+     * @param communityJid Community JID
+     * @return CompletableFuture resolving to join requests
+     */
+    public CompletableFuture<List<GroupJoinRequest>> getCommunityRequestParticipants(
+            String communityJid) {
+        return client.getCommunityRequestParticipants(communityJid);
+    }
+
+    /**
+     * Approves or rejects pending community join requests.
+     *
+     * @param communityJid Community JID
+     * @param userJids Applicant JIDs
+     * @param approve True to approve, false to reject
+     * @return CompletableFuture completing when processed
+     */
+    public CompletableFuture<Void> updateCommunityRequestParticipants(
+            String communityJid, List<String> userJids, boolean approve) {
+        return client.updateCommunityRequestParticipants(communityJid, userJids, approve);
     }
 
     /**

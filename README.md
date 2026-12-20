@@ -171,12 +171,12 @@ Use the interactive directory below to learn the basic workflow and quickly jump
 | :--- | :--- | :--- | :--- |
 | 15 | **Advanced Group Administration** | Create groups, manage participants/admins, lock settings, invite links | [View Guide & Code](#group-admin) |
 | 16 | **Group Invite Message Acceptance** | Accept and join WhatsApp groups from private invite messages | [View Guide & Code](#group-invite) |
-| 17 | **Community Management** | Manage WhatsApp Communities, inspect child subgroups, link/unlink groups | [View Guide & Code](#community) |
+| 17 | **Community Management** | Create communities, announcement group, hidden subgroups, membership settings, link/unlink groups | [View Guide & Code](#community) |
 
 #### 📢 5. Channels & Newsletters
 | No | Feature & Topic | Description | Direct Navigation |
 | :--- | :--- | :--- | :--- |
-| 18 | **Newsletter & Channel Management** | Follow, mute, send reactions, live updates, ToS acceptance, message history | [View Guide & Code](#newsletter-channel) |
+| 18 | **Newsletter & Channel Management** | Create/edit/delete channels, admin invites, followers, polls, plaintext media, follow, mute, reactions, live updates, message history | [View Guide & Code](#newsletter-channel) |
 
 #### 🔒 6. Privacy & Security Settings
 | No | Feature & Topic | Description | Direct Navigation |
@@ -966,7 +966,7 @@ public class AdvancedGroupAdminExample {
 <a id="sec-14"></a><a id="newsletter-channel"></a>
 ### 14. Newsletter & Channel Management
 
-Interact with WhatsApp Channels / Newsletters by subscribing to live updates, following, muting, fetching metadata, sending reactions, marking messages as viewed, and reading typed newsletter history:
+Interact with WhatsApp Channels / Newsletters: create, edit, and delete channels you own, manage admins and followers, publish polls and plaintext media, subscribe to live updates, follow, mute, fetch metadata, send reactions, mark messages as viewed, and read typed newsletter history:
 
 ```java
 package com.example;
@@ -1015,6 +1015,28 @@ public class NewsletterExample {
         }
 
         client.newsletters().unfollow(channelJid).get();
+
+        // Create and administer your own channel (creation TOS auto-accepted)
+        NewsletterMetadata created = client.newsletters()
+            .create("Astralune News", "Official updates").get();
+        String ownChannel = created.id();
+        client.newsletters().update(ownChannel, "Astralune News ID", null, null, false, null).get();
+        client.newsletters().inviteAdmin(ownChannel, "628123456789@s.whatsapp.net").get();
+        client.newsletters().followers(ownChannel, 50).get()
+            .forEach(f -> System.out.println(f.id() + " " + f.role()));
+
+        // Channel poll + vote + voters
+        client.newsletters().sendPoll(ownChannel, "Next release?", List.of("Now", "Later"), 1).get();
+        client.newsletters().votePoll(channelJid, 12345L, List.of("Now")).get();
+        client.newsletters().pollVoters(ownChannel, 12345L, "Now", 50).get();
+
+        // Plaintext channel media (never Signal-encrypted, no media key)
+        byte[] jpeg = java.nio.file.Files.readAllBytes(java.nio.file.Path.of("banner.jpg"));
+        client.newsletters().sendMedia(ownChannel, jpeg, "image", "image/jpeg", "Banner").get();
+        // sendImage/sendVideo/sendAudio/sendDocument/sendSticker to a
+        // @newsletter JID route through the same plaintext upload.
+
+        client.newsletters().delete(ownChannel).get();
     }
 }
 ```
@@ -1260,29 +1282,75 @@ public class ProfileStatusExample {
 <a id="sec-24"></a><a id="community"></a>
 ### 24. Community Management
 
-Manage WhatsApp Communities, inspect child subgroups, query linked participants across all community groups, or link and unlink child groups:
+Create a WhatsApp Community, create visible or hidden subgroups, fetch the
+announcement group (the default subgroup the server creates automatically),
+inspect child subgroups and linked participants, link/unlink child groups,
+and manage membership settings (join approval, who may add members, and
+whether non-admin members may create subgroups). Subgroup visibility is
+chosen at creation/link time and can only change by unlinking and
+re-linking. `GroupInfo` also classifies community groups:
+`isCommunity()`, `linkedParentJid()`, `isCommunityAnnounce()`,
+`generalChat()`, and `hiddenGroup()`.
 
 ```java
 package com.example;
 
 import id.jawa.client.JaWaClient;
 import id.jawa.domain.model.CommunitySubGroup;
+import id.jawa.domain.model.GroupJoinRequest;
+import id.jawa.feature.community.CommunityStanzas;
 
 import java.util.List;
 
 public class CommunityExample {
 
-    public static void inspectCommunity(JaWaClient client, String communityJid, String childGroupJid) throws Exception {
+    public static void manageCommunity(JaWaClient client, String childGroupJid) throws Exception {
+        // WhatsApp defaults: join approval required, members may create
+        // subgroups, general chat subgroup created.
+        String communityJid = client.groups()
+            .createCommunity("Astralune", "Komunitas Astralune").get();
+
+        // Or with explicit options:
+        String restrictedJid = client.groups().createCommunity("Internal",
+            new CommunityStanzas.CreateOptions("Khusus tim", true, false, false)).get();
+
+        // Announcement group is created by the server with the community.
+        CommunitySubGroup announcement =
+            client.groups().getAnnouncementGroup(communityJid).get();
+        System.out.println("Announcement: " + announcement.jid());
+
+        // Hidden subgroup: not listed to members who are not in it.
+        String hiddenJid = client.groups().createCommunityGroup(
+            "Moderator", List.of("6281234567890@s.whatsapp.net"), communityJid, true).get();
+        String visibleJid = client.groups().createCommunityGroup(
+            "Umum", List.of(), communityJid, false).get();
+
+        // Link an existing group, hidden or visible.
+        client.groups().linkGroup(communityJid, childGroupJid, true).get();
+        client.groups().unlinkGroup(communityJid, childGroupJid).get();
+
         List<CommunitySubGroup> subGroups = client.groups().getSubGroups(communityJid).get();
         for (CommunitySubGroup group : subGroups) {
-            System.out.println("Subgroup: " + group.subject() + " (" + group.jid() + ") Default: " + group.defaultSubGroup());
+            System.out.println("Subgroup: " + group.subject() + " (" + group.jid() + ")"
+                + " Default: " + group.defaultSubGroup()
+                + " Hidden: " + group.hidden()
+                + " General: " + group.generalChat());
         }
 
         List<String> participants = client.groups().getLinkedGroupsParticipants(communityJid).get();
         System.out.println("Total community participants: " + participants.size());
 
-        client.groups().linkGroup(communityJid, childGroupJid).get();
-        client.groups().unlinkGroup(communityJid, childGroupJid).get();
+        // Membership settings.
+        client.groups().setCommunityJoinApprovalMode(communityJid, true).get();
+        client.groups().setCommunityMemberAddMode(communityJid, true).get();
+        client.groups().setCommunityAllowNonAdminSubGroupCreation(communityJid, false).get();
+
+        List<GroupJoinRequest> requests =
+            client.groups().getCommunityRequestParticipants(communityJid).get();
+        if (!requests.isEmpty()) {
+            client.groups().updateCommunityRequestParticipants(
+                communityJid, List.of(requests.get(0).jid()), true).get();
+        }
     }
 }
 ```

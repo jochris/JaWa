@@ -221,7 +221,7 @@ public final class MessageEncoder {
     }
 
     private static ByteString bs(byte[] b) {
-        return ByteString.copyFrom(b);
+        return b == null ? ByteString.EMPTY : ByteString.copyFrom(b);
     }
 
     public record ListRow(String rowId, String title, String description) {}
@@ -421,12 +421,13 @@ public final class MessageEncoder {
         Wa.Message.VideoMessage.Builder b = Wa.Message.VideoMessage.newBuilder()
             .setUrl(uploadedUrl)
             .setDirectPath(directPath)
-            .setMediaKey(bs(mediaKey))
             .setFileSha256(bs(fileSha256))
-            .setFileEncSha256(bs(fileEncSha256))
             .setFileLength(fileLength)
-            .setMimetype(mimetype)
-            .setMediaKeyTimestamp(System.currentTimeMillis() / 1000);
+            .setMimetype(mimetype);
+        if (mediaKey != null) {
+            b.setMediaKey(bs(mediaKey)).setFileEncSha256(bs(fileEncSha256))
+                .setMediaKeyTimestamp(System.currentTimeMillis() / 1000);
+        }
         if (caption != null && !caption.isEmpty()) b.setCaption(caption);
         if (seconds > 0) b.setSeconds(seconds);
         if (width > 0)   b.setWidth(width);
@@ -442,13 +443,14 @@ public final class MessageEncoder {
         Wa.Message.AudioMessage.Builder b = Wa.Message.AudioMessage.newBuilder()
             .setUrl(uploadedUrl)
             .setDirectPath(directPath)
-            .setMediaKey(bs(mediaKey))
             .setFileSha256(bs(fileSha256))
-            .setFileEncSha256(bs(fileEncSha256))
             .setFileLength(fileLength)
             .setMimetype(mimetype)
-            .setPtt(ptt)
-            .setMediaKeyTimestamp(System.currentTimeMillis() / 1000);
+            .setPtt(ptt);
+        if (mediaKey != null) {
+            b.setMediaKey(bs(mediaKey)).setFileEncSha256(bs(fileEncSha256))
+                .setMediaKeyTimestamp(System.currentTimeMillis() / 1000);
+        }
         if (seconds > 0) b.setSeconds(seconds);
         return Wa.Message.newBuilder().setAudioMessage(b.build()).build();
     }
@@ -461,12 +463,13 @@ public final class MessageEncoder {
         Wa.Message.DocumentMessage.Builder b = Wa.Message.DocumentMessage.newBuilder()
             .setUrl(uploadedUrl)
             .setDirectPath(directPath)
-            .setMediaKey(bs(mediaKey))
             .setFileSha256(bs(fileSha256))
-            .setFileEncSha256(bs(fileEncSha256))
             .setFileLength(fileLength)
-            .setMimetype(mimetype)
-            .setMediaKeyTimestamp(System.currentTimeMillis() / 1000);
+            .setMimetype(mimetype);
+        if (mediaKey != null) {
+            b.setMediaKey(bs(mediaKey)).setFileEncSha256(bs(fileEncSha256))
+                .setMediaKeyTimestamp(System.currentTimeMillis() / 1000);
+        }
         if (fileName != null && !fileName.isEmpty()) b.setFileName(fileName);
         if (title != null && !title.isEmpty())       b.setTitle(title);
         return Wa.Message.newBuilder().setDocumentMessage(b.build()).build();
@@ -484,12 +487,13 @@ public final class MessageEncoder {
         Wa.Message.ImageMessage.Builder b = Wa.Message.ImageMessage.newBuilder()
             .setUrl(uploadedUrl)
             .setDirectPath(directPath)
-            .setMediaKey(ByteString.copyFrom(mediaKey))
-            .setFileSha256(ByteString.copyFrom(fileSha256))
-            .setFileEncSha256(ByteString.copyFrom(fileEncSha256))
+            .setFileSha256(bs(fileSha256))
             .setFileLength(fileLength)
-            .setMimetype(mimetype)
-            .setMediaKeyTimestamp(System.currentTimeMillis() / 1000);
+            .setMimetype(mimetype);
+        if (mediaKey != null) {
+            b.setMediaKey(bs(mediaKey)).setFileEncSha256(bs(fileEncSha256))
+                .setMediaKeyTimestamp(System.currentTimeMillis() / 1000);
+        }
         if (caption != null && !caption.isEmpty()) b.setCaption(caption);
         return Wa.Message.newBuilder().setImageMessage(b.build()).build();
     }
@@ -505,13 +509,14 @@ public final class MessageEncoder {
         Wa.Message.StickerMessage.Builder b = Wa.Message.StickerMessage.newBuilder()
             .setUrl(uploadedUrl != null ? uploadedUrl : "")
             .setDirectPath(directPath != null ? directPath : "")
-            .setMediaKey(bs(mediaKey))
             .setFileSha256(bs(fileSha256))
-            .setFileEncSha256(bs(fileEncSha256))
             .setFileLength(fileLength)
             .setMimetype("image/webp")
-            .setIsAnimated(isAnimated)
-            .setMediaKeyTimestamp(System.currentTimeMillis() / 1000);
+            .setIsAnimated(isAnimated);
+        if (mediaKey != null) {
+            b.setMediaKey(bs(mediaKey)).setFileEncSha256(bs(fileEncSha256))
+                .setMediaKeyTimestamp(System.currentTimeMillis() / 1000);
+        }
         return Wa.Message.newBuilder().setStickerMessage(b.build()).build();
     }
 

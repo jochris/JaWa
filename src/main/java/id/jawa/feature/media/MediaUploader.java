@@ -38,7 +38,85 @@ public final class MediaUploader {
 
     private MediaUploader() {}
 
-    public record Result(String url, String directPath, String handle) {}
+    public record Result(String url, String directPath, String handle,
+                         String metadataUrl, String thumbnailDirectPath,
+                         byte[] fileSha256, long fileLength, String mediaId) {
+        public Result(String url, String directPath, String handle) {
+            this(url, directPath, handle, null, null, null, 0L, null);
+        }
+    }
+
+    /** Plaintext (unencrypted) upload paths for newsletter/channel media. */
+    private static final Map<String, String> NEWSLETTER_PATHS = Map.of(
+        "image", "/newsletter/newsletter-image",
+        "video", "/newsletter/newsletter-video",
+        "gif", "/newsletter/newsletter-gif",
+        "audio", "/newsletter/newsletter-audio",
+        "ptt", "/newsletter/newsletter-ptt",
+        "ptv", "/newsletter/newsletter-ptv",
+        "document", "/newsletter/newsletter-document",
+        "sticker", "/newsletter/newsletter-sticker",
+        "sticker-pack", "/newsletter/newsletter-sticker-pack",
+        "thumbnail-link", "/newsletter/newsletter-thumbnail-link"
+    );
+
+    public static String newsletterUploadPath(String mediaKind) {
+        String path = NEWSLETTER_PATHS.get(mediaKind);
+        if (path == null) {
+            throw new IllegalArgumentException("unsupported newsletter media kind: " + mediaKind);
+        }
+        return path;
+    }
+
+    /**
+     * Uploads unencrypted media to a newsletter MMS endpoint. Channel media
+     * is plaintext: the returned handle becomes the stanza {@code media_id}
+     * and the proto carries url/directPath/fileSha256 without a media key.
+     */
+    public static Result uploadNewsletterPlaintext(MediaConn mediaConn, byte[] bytes,
+                                                   String mediaKind, String mimetype)
+            throws IOException, InterruptedException {
+        if (mediaConn.hosts().isEmpty()) {
+            throw new IllegalStateException("mediaConn has no hosts");
+        }
+        String host = mediaConn.hosts().get(0);
+        String path = newsletterUploadPath(mediaKind);
+        byte[] fileSha256 = id.jawa.protocol.crypto.Sha256.hash(bytes);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(fileSha256);
+        String tokenForPath = URLEncoder.encode(token, StandardCharsets.UTF_8);
+        String authForQuery = URLEncoder.encode(mediaConn.auth(), StandardCharsets.UTF_8);
+        String mediaId = String.valueOf(
+            java.util.concurrent.ThreadLocalRandom.current().nextLong(1_000_000_000L));
+
+        URI uri = URI.create("https://" + host + path + "/" + tokenForPath
+            + "?auth=" + authForQuery + "&token=" + tokenForPath + "&media_id=" + mediaId);
+
+        HttpRequest req = HttpRequest.newBuilder(uri)
+            .header("Origin", "https://web.whatsapp.com")
+            .header("Referer", "https://web.whatsapp.com/")
+            .header("Content-Type", mimetype != null ? mimetype : "application/octet-stream")
+            .timeout(Duration.ofMinutes(2))
+            .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
+            .build();
+
+        LOG.debug("Uploading {} plaintext newsletter bytes to {} (kind={})",
+            bytes.length, host, mediaKind);
+        HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+            throw new IOException("newsletter media upload failed: HTTP "
+                + resp.statusCode() + ": " + resp.body());
+        }
+        String body = resp.body();
+        String url = extractJsonString(body, "url");
+        String directPath = extractJsonString(body, "direct_path");
+        if (url == null || directPath == null) {
+            throw new IOException("newsletter media upload response missing url/direct_path: " + body);
+        }
+        return new Result(url, directPath, extractJsonString(body, "handle"),
+            extractJsonString(body, "metadata_url"),
+            extractJsonString(body, "thumbnail_direct_path"),
+            fileSha256, bytes.length, mediaId);
+    }
 
     public static Result upload(MediaConn mediaConn,
                                 MediaCrypto.EncryptedMedia enc,

@@ -17,7 +17,11 @@ import id.jawa.domain.model.Jid;
 import id.jawa.domain.model.LidMapping;
 import id.jawa.domain.model.MessageSecretRecord;
 import id.jawa.domain.model.PrivacyToken;
+import id.jawa.domain.model.NewsletterAdminInfo;
+import id.jawa.domain.model.NewsletterAdminInvite;
+import id.jawa.domain.model.NewsletterFollower;
 import id.jawa.domain.model.NewsletterMessage;
+import id.jawa.domain.model.NewsletterPollVoter;
 import id.jawa.domain.model.NewsletterMetadata;
 import id.jawa.domain.model.OrderDetails;
 import id.jawa.domain.model.PrivacySettings;
@@ -67,6 +71,9 @@ import id.jawa.feature.messaging.MessageSender;
 import id.jawa.feature.messaging.RetryManager;
 import id.jawa.feature.messaging.SentMessageCache;
 import id.jawa.feature.messaging.UsyncQuery;
+import id.jawa.feature.community.CommunityStanzas;
+import id.jawa.feature.newsletter.NewsletterMex;
+import id.jawa.feature.newsletter.NewsletterStanzas;
 import id.jawa.feature.pairing.ClientPayloadBuilder;
 import id.jawa.feature.pairing.PairingCodeHandler;
 import id.jawa.feature.pairing.PairingHandler;
@@ -1541,6 +1548,9 @@ public final class JaWaClient implements AutoCloseable {
     public CompletableFuture<String> sendPoll(
             String chatJid, String name, List<String> options, int selectableCount) {
         Wa.Message msg = MessageEncoder.pollMessage(name, options, selectableCount);
+        if (chatJid.endsWith("@newsletter")) {
+            return sendNewsletterMessage(chatJid, msg);
+        }
         return chatJid.endsWith("@g.us")
             ? sendGroupMessage(chatJid, msg)
             : sendDmMessage(chatJid, msg);
@@ -1705,35 +1715,13 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String> sendNewsletterText(
             String newsletterJid, String text) {
-        String msgId = generateMessageId();
-        byte[] msgBytes = MessageEncoder.encode(MessageEncoder.text(text));
-        BinaryNode node = new BinaryNode("message",
-            Map.of(
-                "to", newsletterJid,
-                "type", "text",
-                "id", msgId
-            ),
-            List.of(new BinaryNode("plaintext", Map.of(), msgBytes)));
-        send(node);
-        return CompletableFuture.completedFuture(msgId);
+        return sendNewsletterMessage(newsletterJid, MessageEncoder.text(text));
     }
 
     public CompletableFuture<String> sendNewsletterReaction(
             String newsletterJid, String serverId, String reactionCode) {
         String msgId = generateMessageId();
-        Map<String, String> attrs = new HashMap<>();
-        attrs.put("to", newsletterJid);
-        attrs.put("type", "reaction");
-        attrs.put("server_id", serverId);
-        attrs.put("id", msgId);
-        if (reactionCode == null || reactionCode.isBlank()) {
-            attrs.put("edit", "7");
-        }
-        BinaryNode reactNode = new BinaryNode("reaction",
-            reactionCode != null && !reactionCode.isBlank() ? Map.of("code", reactionCode) : Map.of(),
-            null);
-        BinaryNode msgNode = new BinaryNode("message", attrs, List.of(reactNode));
-        send(msgNode);
+        send(NewsletterStanzas.reactionNode(newsletterJid, msgId, serverId, reactionCode));
         return CompletableFuture.completedFuture(msgId);
     }
 
@@ -2266,25 +2254,87 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String> sendNewsletterMessage(
             String newsletterJid, Wa.Message msg) {
+        return sendNewsletterMessage(newsletterJid, msg, null);
+    }
+
+    public CompletableFuture<String> sendNewsletterMessage(
+            String newsletterJid, Wa.Message msg, String mediaHandle) {
         String msgId = generateMessageId();
-
-        String msgType = "text";
-        if (msg.hasImageMessage()) msgType = "image";
-        else if (msg.hasVideoMessage()) msgType = "video";
-        else if (msg.hasAudioMessage()) msgType = "audio";
-        else if (msg.hasDocumentMessage()) msgType = "document";
-
-        BinaryNode plaintextNode = new BinaryNode("plaintext", Map.of(), msg.toByteArray());
-
-        BinaryNode stanza = new BinaryNode("message", Map.of(
-            "to", newsletterJid,
-            "id", msgId,
-            "type", msgType
-        ), List.of(plaintextNode));
-
-        send(stanza);
-        LOG.info("Sent newsletter message id={} to={} type={}", msgId, newsletterJid, msgType);
+        send(NewsletterStanzas.messageNode(newsletterJid, msgId, msg, mediaHandle));
+        LOG.info("Sent newsletter message id={} to={}", msgId, newsletterJid);
         return CompletableFuture.completedFuture(msgId);
+    }
+
+    /** Edits an existing newsletter post. Poll creations cannot be edited. */
+    public CompletableFuture<String> editNewsletterMessage(
+            String newsletterJid, String originalMsgId, Wa.Message msg) {
+        send(NewsletterStanzas.editNode(newsletterJid, originalMsgId, msg));
+        return CompletableFuture.completedFuture(originalMsgId);
+    }
+
+    /** Admin-revokes (deletes) a newsletter post. */
+    public CompletableFuture<String> revokeNewsletterMessage(
+            String newsletterJid, String originalMsgId) {
+        send(NewsletterStanzas.revokeNode(newsletterJid, originalMsgId));
+        return CompletableFuture.completedFuture(originalMsgId);
+    }
+
+    /** Publishes a poll to a newsletter channel. */
+    public CompletableFuture<String> sendNewsletterPoll(
+            String newsletterJid, String name, List<String> options, int selectableCount) {
+        return sendNewsletterMessage(newsletterJid,
+            MessageEncoder.pollMessage(name, options, selectableCount));
+    }
+
+    /** Votes on a newsletter poll by option names (hashed on the wire). */
+    public CompletableFuture<String> voteNewsletterPoll(
+            String newsletterJid, long parentServerId, List<String> selectedOptions) {
+        String msgId = generateMessageId();
+        send(NewsletterStanzas.pollVoteNode(newsletterJid, msgId, parentServerId,
+            NewsletterStanzas.voteHashes(selectedOptions)));
+        return CompletableFuture.completedFuture(msgId);
+    }
+
+    /** Votes on a newsletter poll with raw option vote hashes. */
+    public CompletableFuture<String> voteNewsletterPollHashes(
+            String newsletterJid, long parentServerId, List<byte[]> voteHashes) {
+        String msgId = generateMessageId();
+        send(NewsletterStanzas.pollVoteNode(newsletterJid, msgId, parentServerId, voteHashes));
+        return CompletableFuture.completedFuture(msgId);
+    }
+
+    /**
+     * Uploads plaintext media to the newsletter MMS endpoint and publishes it.
+     * Channel media is never Signal-encrypted and carries no media key.
+     *
+     * @param mediaKind image, video, gif, audio, ptt, ptv, document, or sticker
+     */
+    public CompletableFuture<String> sendNewsletterMedia(
+            String newsletterJid, byte[] bytes, String mediaKind, String mimetype,
+            String caption) {
+        return refreshMediaConn().thenCompose(mc -> {
+            MediaUploader.Result up;
+            try {
+                up = MediaUploader.uploadNewsletterPlaintext(mc, bytes, mediaKind, mimetype);
+            } catch (Exception e) {
+                return CompletableFuture.failedFuture(e);
+            }
+            Wa.Message msg = switch (mediaKind) {
+                case "image" -> MessageEncoder.imageMessage(up.url(), up.directPath(),
+                    null, up.fileSha256(), null, bytes.length, mimetype, caption);
+                case "video", "gif", "ptv" -> MessageEncoder.videoMessage(up.url(), up.directPath(),
+                    null, up.fileSha256(), null, bytes.length, mimetype, caption, 0, 0, 0);
+                case "audio", "ptt" -> MessageEncoder.audioMessage(up.url(), up.directPath(),
+                    null, up.fileSha256(), null, bytes.length, mimetype, 0, "ptt".equals(mediaKind));
+                case "document" -> MessageEncoder.documentMessage(up.url(), up.directPath(),
+                    null, up.fileSha256(), null, bytes.length, mimetype, caption, null);
+                case "sticker" -> MessageEncoder.stickerMessage(up.url(), up.directPath(),
+                    null, up.fileSha256(), null, bytes.length, false);
+                default -> throw new IllegalArgumentException(
+                    "unsupported newsletter media kind: " + mediaKind);
+            };
+            return sendNewsletterMessage(newsletterJid, msg, up.handle());
+        });
     }
 
     public CompletableFuture<String> sendReaction(
@@ -2537,6 +2587,9 @@ public final class JaWaClient implements AutoCloseable {
             byte[] imageBytes,
             String mimetype,
             String caption) {
+        if (chatJid.endsWith("@newsletter")) {
+            return sendNewsletterMedia(chatJid, imageBytes, "image", mimetype, caption);
+        }
         return encryptAndUpload(imageBytes, MediaCrypto.MediaType.IMAGE)
             .thenCompose(u -> sendBuiltMessage(chatJid,
                 MessageEncoder.imageMessage(
@@ -2562,6 +2615,9 @@ public final class JaWaClient implements AutoCloseable {
     public CompletableFuture<String> sendVideoViewOnce(
             String chatJid, byte[] videoBytes, String mimetype, String caption,
             int seconds, int width, int height) {
+        if (chatJid.endsWith("@newsletter")) {
+            return sendNewsletterMedia(chatJid, videoBytes, "video", mimetype, caption);
+        }
         return encryptAndUpload(videoBytes, MediaCrypto.MediaType.VIDEO)
             .thenCompose(u -> {
                 Wa.Message inner = MessageEncoder.videoMessage(
@@ -2625,6 +2681,9 @@ public final class JaWaClient implements AutoCloseable {
             String mimetype,
             String fileName,
             String title) {
+        if (chatJid.endsWith("@newsletter")) {
+            return sendNewsletterMedia(chatJid, documentBytes, "document", mimetype, fileName);
+        }
         return encryptAndUpload(documentBytes, MediaCrypto.MediaType.DOCUMENT)
             .thenCompose(u -> sendBuiltMessage(chatJid,
                 MessageEncoder.documentMessage(
@@ -2638,6 +2697,9 @@ public final class JaWaClient implements AutoCloseable {
             String chatJid,
             byte[] webpBytes,
             boolean isAnimated) {
+        if (chatJid.endsWith("@newsletter")) {
+            return sendNewsletterMedia(chatJid, webpBytes, "sticker", "image/webp", null);
+        }
         return encryptAndUpload(webpBytes, MediaCrypto.MediaType.IMAGE)
             .thenCompose(u -> sendBuiltMessage(chatJid,
                 MessageEncoder.stickerMessage(
@@ -2738,6 +2800,66 @@ public final class JaWaClient implements AutoCloseable {
             if (jid != null && !jid.contains("@")) jid = jid + "@" + Jid.SERVER_GROUP;
             return jid;
         });
+    }
+
+    /**
+     * Creates a WhatsApp Community (parent group). The server creates the
+     * linked announcement subgroup automatically; fetch it with
+     * {@link #getAnnouncementGroup(String)}.
+     *
+     * @return CompletableFuture resolving to the community JID
+     */
+    public CompletableFuture<String> createCommunity(String subject, String description) {
+        return createCommunity(subject, CommunityStanzas.CreateOptions.defaults(description));
+    }
+
+    public CompletableFuture<String> createCommunity(
+            String subject, CommunityStanzas.CreateOptions options) {
+        String createKey = newIqId().toUpperCase();
+        BinaryNode iq = CommunityStanzas.createCommunityIq(
+            newIqId(), subject, createKey, newIqId().toUpperCase(), options);
+        return sendIqAsync(iq).thenApply(resp -> {
+            if ("error".equals(resp.attr("type"))) {
+                throw new IllegalStateException("createCommunity rejected: " + resp);
+            }
+            String jid = CommunityStanzas.parseCreatedGroupJid(resp);
+            if (jid == null) {
+                throw new IllegalStateException(
+                    "createCommunity response missing <group>: " + resp);
+            }
+            return jid;
+        });
+    }
+
+    /**
+     * Creates a subgroup already linked to a community. A hidden subgroup is
+     * not listed to community members who are not in it; visibility is fixed
+     * at creation and can only change by unlinking and re-linking.
+     *
+     * @return CompletableFuture resolving to the subgroup JID
+     */
+    public CompletableFuture<String> createCommunityGroup(
+            String subject, List<String> participantBareJids,
+            String communityJid, boolean hidden) {
+        BinaryNode iq = CommunityStanzas.createSubGroupIq(
+            newIqId(), subject, participantBareJids, communityJid, hidden,
+            newIqId().toUpperCase());
+        return sendIqAsync(iq).thenApply(resp -> {
+            if ("error".equals(resp.attr("type"))) {
+                throw new IllegalStateException("createCommunityGroup rejected: " + resp);
+            }
+            String jid = CommunityStanzas.parseCreatedGroupJid(resp);
+            if (jid == null) {
+                throw new IllegalStateException(
+                    "createCommunityGroup response missing <group>: " + resp);
+            }
+            return jid;
+        });
+    }
+
+    public CompletableFuture<String> createCommunityGroup(
+            String subject, List<String> participantBareJids, String communityJid) {
+        return createCommunityGroup(subject, participantBareJids, communityJid, false);
     }
 
     public CompletableFuture<Void> leaveGroup(String groupJid) {
@@ -4665,32 +4787,19 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     public CompletableFuture<List<CommunitySubGroup>> getSubGroups(String communityJid) {
-        String iqId = newIqId();
-        BinaryNode iq = new BinaryNode("iq",
-            Map.of("to", communityJid, "type", "get", "xmlns", "w:g2", "id", iqId),
-            List.of(new BinaryNode("sub_groups", Map.of(), null)));
-        return sendIqAsync(iq).thenApply(resp -> {
-            BinaryNode subGroupsNode = resp.child("sub_groups");
-            if (subGroupsNode == null) return List.of();
-            List<CommunitySubGroup> result = new ArrayList<>();
-            for (BinaryNode child : subGroupsNode.childrenList()) {
-                if (!"group".equals(child.tag())) continue;
-                String jid = child.attr("jid");
-                if (jid == null) {
-                    String gId = child.attr("id");
-                    if (gId != null) jid = gId + "@" + Jid.SERVER_GROUP;
+        return sendIqAsync(CommunityStanzas.subGroupsIq(newIqId(), communityJid))
+            .thenApply(resp -> {
+                if ("error".equals(resp.attr("type"))) {
+                    throw new IllegalStateException("getSubGroups rejected: " + resp);
                 }
-                String subject = child.attr("subject");
-                long nameSetAt = 0L;
-                String st = child.attr("s_t");
-                if (st != null) {
-                    try { nameSetAt = Long.parseLong(st); } catch (NumberFormatException ignored) {}
-                }
-                boolean defaultSub = child.child("default_sub_group") != null;
-                result.add(new CommunitySubGroup(jid, subject, nameSetAt, defaultSub));
-            }
-            return result;
-        });
+                return CommunityStanzas.parseSubGroups(resp);
+            });
+    }
+
+    /** Fetches the community announcement group (its default subgroup), or null. */
+    public CompletableFuture<CommunitySubGroup> getAnnouncementGroup(String communityJid) {
+        return getSubGroups(communityJid)
+            .thenApply(CommunityStanzas::announcementGroup);
     }
 
     public CompletableFuture<List<String>> getLinkedGroupsParticipants(String communityJid) {
@@ -4712,24 +4821,70 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     public CompletableFuture<Void> linkGroup(String communityJid, String childGroupJid) {
-        String iqId = newIqId();
-        BinaryNode groupNode = new BinaryNode("group", Map.of("jid", childGroupJid), null);
-        BinaryNode linkNode = new BinaryNode("link", Map.of("link_type", "sub_group"), List.of(groupNode));
-        BinaryNode linksNode = new BinaryNode("links", Map.of(), List.of(linkNode));
-        BinaryNode iq = new BinaryNode("iq",
-            Map.of("to", communityJid, "type", "set", "xmlns", "w:g2", "id", iqId),
-            List.of(linksNode));
-        return sendIqAsync(iq).thenApply(resp -> null);
+        return linkGroup(communityJid, childGroupJid, false);
+    }
+
+    /**
+     * Links an existing group under a community. Hidden groups are not listed
+     * to community members who are not in them; visibility is fixed at link
+     * time and can only change by unlinking and re-linking.
+     */
+    public CompletableFuture<Void> linkGroup(
+            String communityJid, String childGroupJid, boolean hidden) {
+        return sendIqAsync(CommunityStanzas.linkGroupIq(
+                newIqId(), communityJid, childGroupJid, hidden))
+            .thenAccept(resp -> {
+                if ("error".equals(resp.attr("type"))) {
+                    throw new IllegalStateException("linkGroup rejected: " + resp);
+                }
+            });
     }
 
     public CompletableFuture<Void> unlinkGroup(String communityJid, String childGroupJid) {
-        String iqId = newIqId();
-        BinaryNode groupNode = new BinaryNode("group", Map.of("jid", childGroupJid), null);
-        BinaryNode unlinkNode = new BinaryNode("unlink", Map.of("unlink_type", "sub_group"), List.of(groupNode));
-        BinaryNode iq = new BinaryNode("iq",
-            Map.of("to", communityJid, "type", "set", "xmlns", "w:g2", "id", iqId),
-            List.of(unlinkNode));
-        return sendIqAsync(iq).thenApply(resp -> null);
+        return sendIqAsync(CommunityStanzas.unlinkGroupIq(
+                newIqId(), communityJid, childGroupJid))
+            .thenAccept(resp -> {
+                if ("error".equals(resp.attr("type"))) {
+                    throw new IllegalStateException("unlinkGroup rejected: " + resp);
+                }
+            });
+    }
+
+    /** Membership setting: whether non-admin members may create subgroups. */
+    public CompletableFuture<Void> setCommunityAllowNonAdminSubGroupCreation(
+            String communityJid, boolean allow) {
+        return sendIqAsync(CommunityStanzas.allowNonAdminSubGroupCreationIq(
+                newIqId(), communityJid, allow))
+            .thenAccept(resp -> {
+                if ("error".equals(resp.attr("type"))) {
+                    throw new IllegalStateException(
+                        "setCommunityAllowNonAdminSubGroupCreation rejected: " + resp);
+                }
+            });
+    }
+
+    /** Membership setting: admin approval required to join the community. */
+    public CompletableFuture<Void> setCommunityJoinApprovalMode(
+            String communityJid, boolean approvalRequired) {
+        return setGroupJoinApprovalMode(communityJid, approvalRequired);
+    }
+
+    /** Membership setting: only admins may add members to the community. */
+    public CompletableFuture<Void> setCommunityMemberAddMode(
+            String communityJid, boolean adminOnly) {
+        return setGroupMemberAddMode(communityJid, adminOnly);
+    }
+
+    /** Pending community join requests awaiting admin approval. */
+    public CompletableFuture<List<GroupJoinRequest>> getCommunityRequestParticipants(
+            String communityJid) {
+        return getGroupRequestParticipants(communityJid);
+    }
+
+    /** Approves or rejects pending community join requests. */
+    public CompletableFuture<Void> updateCommunityRequestParticipants(
+            String communityJid, List<String> userJids, boolean approve) {
+        return updateGroupRequestParticipants(communityJid, userJids, approve);
     }
 
     public CompletableFuture<BinaryNode> getGroupInfoFromInvite(String groupJid, String inviterJid, String code, long expiration) {
@@ -4930,62 +5085,156 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     public CompletableFuture<Void> followNewsletter(String newsletterJid) {
-        String vars = "{\"newsletter_id\":\"" + newsletterJid + "\"}";
-        return sendMexQuery("9926858900719341", vars).thenApply(resp -> null);
+        return sendMexQuery(NewsletterMex.JOIN, NewsletterMex.newsletterIdVars(newsletterJid))
+            .thenApply(resp -> null);
     }
 
     public CompletableFuture<Void> unfollowNewsletter(String newsletterJid) {
-        String vars = "{\"newsletter_id\":\"" + newsletterJid + "\"}";
-        return sendMexQuery("6392786840836363", vars).thenApply(resp -> null);
+        return sendMexQuery(NewsletterMex.LEAVE, NewsletterMex.newsletterIdVars(newsletterJid))
+            .thenApply(resp -> null);
     }
 
     public CompletableFuture<Void> toggleMuteNewsletter(String newsletterJid, boolean mute) {
-        String queryId = mute ? "6274038279359549" : "6068417879924485";
-        String vars = "{\"newsletter_id\":\"" + newsletterJid + "\"}";
-        return sendMexQuery(queryId, vars).thenApply(resp -> null);
+        return toggleMuteNewsletter(newsletterJid, false, mute);
+    }
+
+    /** Mutes follower or admin activity notifications for a channel. */
+    public CompletableFuture<Void> toggleMuteNewsletter(
+            String newsletterJid, boolean adminActivity, boolean mute) {
+        return sendMexQuery(NewsletterMex.UPDATE_USER_SETTING,
+            NewsletterMex.muteVars(newsletterJid, adminActivity, mute)).thenApply(resp -> null);
     }
 
     public CompletableFuture<NewsletterMetadata> getNewsletterInfo(String newsletterJid) {
-        String vars = "{\"fetch_creation_time\":true,\"fetch_full_image\":true,\"fetch_viewer_metadata\":true,\"input\":{\"key\":\"" + newsletterJid + "\",\"type\":\"JID\"}}";
-        return sendMexQuery("6563316087068696", vars).thenApply(json -> parseNewsletterJson(json, newsletterJid));
+        return sendMexQuery(NewsletterMex.FETCH, NewsletterMex.fetchVars(newsletterJid, false))
+            .thenApply(json -> NewsletterMex.parseMetadata(json, newsletterJid));
     }
 
     public CompletableFuture<NewsletterMetadata> getNewsletterInfoWithInvite(String inviteCodeOrUrl) {
         String code = inviteCodeOrUrl;
         if (code.contains("/")) code = code.substring(code.lastIndexOf('/') + 1);
         if (code.contains("?")) code = code.substring(0, code.indexOf('?'));
-        String vars = "{\"fetch_creation_time\":true,\"fetch_full_image\":true,\"fetch_viewer_metadata\":false,\"input\":{\"key\":\"" + code + "\",\"type\":\"INVITE\"}}";
-        return sendMexQuery("6563316087068696", vars).thenApply(json -> parseNewsletterJson(json, null));
+        return sendMexQuery(NewsletterMex.FETCH, NewsletterMex.fetchVars(code, true))
+            .thenApply(json -> NewsletterMex.parseMetadata(json, null));
     }
 
-    private static NewsletterMetadata parseNewsletterJson(String json, String fallbackJid) {
-        if (json == null || json.isBlank()) return null;
-        String id = extractJsonField(json, "id");
-        if (id == null) id = fallbackJid;
-        String name = extractNestedJsonField(json, "name", "text");
-        String desc = extractNestedJsonField(json, "description", "text");
-        String invite = extractJsonField(json, "invite");
-        String picUrl = extractNestedJsonField(json, "picture", "direct_path");
-        if (picUrl == null) picUrl = extractNestedJsonField(json, "preview", "direct_path");
-        String role = extractJsonField(json, "role");
-        String muteState = extractJsonField(json, "mute");
-        boolean muted = "ON".equalsIgnoreCase(muteState);
+    /**
+     * Creates a newsletter channel owned by the current account. The
+     * newsletter-creation TOS notice is accepted first on a best-effort basis.
+     */
+    public CompletableFuture<NewsletterMetadata> createNewsletter(
+            String name, String description, byte[] pictureJpeg) {
+        return acceptTOSNotice("20601218", "5")
+            .handle((ok, err) -> null)
+            .thenCompose(ignored -> sendMexQuery(NewsletterMex.CREATE,
+                NewsletterMex.createVars(name, description, pictureJpeg)))
+            .thenApply(json -> {
+                NewsletterMetadata meta = NewsletterMex.parseMetadata(json, null);
+                if (meta == null) {
+                    throw new IllegalStateException("newsletter create returned no envelope");
+                }
+                return meta;
+            });
+    }
 
-        long creationTime = 0L;
-        String ct = extractJsonField(json, "creation_time");
-        if (ct != null) {
-            try { creationTime = Long.parseLong(ct.replaceAll("[^0-9]", "")); } catch (Exception ignored) {}
-        }
+    public CompletableFuture<NewsletterMetadata> createNewsletter(String name, String description) {
+        return createNewsletter(name, description, null);
+    }
 
-        int subCount = 0;
-        String sc = extractJsonField(json, "subscribers_count");
-        if (sc != null) {
-            try { subCount = Integer.parseInt(sc.replaceAll("[^0-9]", "")); } catch (Exception ignored) {}
-        }
+    /**
+     * Edits channel name/description/picture/reaction setting. Null fields
+     * stay untouched; pass {@code removePicture=true} to clear the picture.
+     */
+    public CompletableFuture<NewsletterMetadata> updateNewsletter(
+            String newsletterJid, String name, String description,
+            byte[] pictureJpeg, boolean removePicture, String reactionCodesSetting) {
+        boolean pictureTouched = removePicture || pictureJpeg != null;
+        return sendMexQuery(NewsletterMex.UPDATE, NewsletterMex.updateVars(
+                newsletterJid, name, description, pictureTouched,
+                removePicture ? null : pictureJpeg, reactionCodesSetting))
+            .thenApply(json -> {
+                NewsletterMetadata meta = NewsletterMex.parseMetadata(json, newsletterJid);
+                if (meta == null) {
+                    throw new IllegalStateException("newsletter update returned no envelope");
+                }
+                return meta;
+            });
+    }
 
-        return new NewsletterMetadata(
-            id, name, desc, invite, creationTime, subCount, role, muted, picUrl
-        );
+    public CompletableFuture<Void> deleteNewsletter(String newsletterJid) {
+        return sendMexQuery(NewsletterMex.DELETE, NewsletterMex.newsletterIdVars(newsletterJid))
+            .thenApply(resp -> null);
+    }
+
+    public CompletableFuture<NewsletterAdminInfo> getNewsletterAdminInfo(String newsletterJid) {
+        return sendMexQuery(NewsletterMex.FETCH_ADMIN_INFO,
+            NewsletterMex.newsletterIdVars(newsletterJid))
+            .thenApply(NewsletterMex::parseAdminInfo);
+    }
+
+    public CompletableFuture<Set<String>> getNewsletterAdminCapabilities(String newsletterJid) {
+        return sendMexQuery(NewsletterMex.FETCH_ADMIN_CAPABILITIES,
+            NewsletterMex.newsletterIdVars(newsletterJid))
+            .thenApply(NewsletterMex::parseAdminCapabilities);
+    }
+
+    public CompletableFuture<List<NewsletterFollower>> getNewsletterFollowers(
+            String newsletterJid, int count) {
+        return sendMexQuery(NewsletterMex.FETCH_FOLLOWERS,
+            NewsletterMex.followersVars(newsletterJid, count))
+            .thenApply(NewsletterMex::parseFollowers);
+    }
+
+    public CompletableFuture<List<String>> getNewsletterPendingAdminInvites(String newsletterJid) {
+        return sendMexQuery(NewsletterMex.FETCH_PENDING_INVITES,
+            NewsletterMex.newsletterIdVars(newsletterJid))
+            .thenApply(NewsletterMex::parsePendingInvites);
+    }
+
+    public CompletableFuture<NewsletterAdminInvite> inviteNewsletterAdmin(
+            String newsletterJid, String userJid) {
+        return sendMexQuery(NewsletterMex.CREATE_ADMIN_INVITE,
+            NewsletterMex.newsletterUserVars(newsletterJid, userJid))
+            .thenApply(NewsletterMex::parseAdminInvite);
+    }
+
+    public CompletableFuture<Void> acceptNewsletterAdminInvite(String newsletterJid) {
+        return sendMexQuery(NewsletterMex.ACCEPT_ADMIN_INVITE,
+            NewsletterMex.newsletterIdVars(newsletterJid)).thenApply(resp -> null);
+    }
+
+    public CompletableFuture<Void> revokeNewsletterAdminInvite(
+            String newsletterJid, String userJid) {
+        return sendMexQuery(NewsletterMex.REVOKE_ADMIN_INVITE,
+            NewsletterMex.newsletterUserVars(newsletterJid, userJid)).thenApply(resp -> null);
+    }
+
+    public CompletableFuture<Void> demoteNewsletterAdmin(String newsletterJid, String userJid) {
+        return sendMexQuery(NewsletterMex.DEMOTE_ADMIN,
+            NewsletterMex.newsletterUserVars(newsletterJid, userJid)).thenApply(resp -> null);
+    }
+
+    public CompletableFuture<Void> changeNewsletterOwner(String newsletterJid, String userJid) {
+        return sendMexQuery(NewsletterMex.CHANGE_OWNER,
+            NewsletterMex.newsletterUserVars(newsletterJid, userJid)).thenApply(resp -> null);
+    }
+
+    /** Voters for one poll option, keyed by the base64 vote hash sent. */
+    public CompletableFuture<Map<String, List<NewsletterPollVoter>>> getNewsletterPollVoters(
+            String newsletterJid, long serverId, String optionName, int limit) {
+        String voteHash = java.util.Base64.getEncoder().encodeToString(
+            NewsletterStanzas.voteHash(optionName));
+        return sendMexQuery(NewsletterMex.FETCH_POLL_VOTERS,
+            NewsletterMex.pollVotersVars(newsletterJid, serverId, voteHash, limit))
+            .thenApply(NewsletterMex::parsePollVoters);
+    }
+
+    /** Reaction code to sender identity JIDs for one channel post. */
+    public CompletableFuture<Map<String, List<String>>> getNewsletterReactionSenders(
+            String newsletterJid, long serverId) {
+        return sendMexQuery(NewsletterMex.FETCH_REACTION_SENDERS,
+            NewsletterMex.reactionSendersVars(newsletterJid, serverId))
+            .thenApply(NewsletterMex::parseReactionSenders);
     }
 
     private static String extractJsonField(String json, String fieldName) {
