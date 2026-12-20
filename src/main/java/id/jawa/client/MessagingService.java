@@ -1,5 +1,6 @@
 package id.jawa.client;
 
+import id.jawa.feature.history.HistorySyncManager;
 import id.jawa.feature.messaging.DecryptedAddon;
 import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.feature.messaging.MessageReceiver;
@@ -196,6 +197,30 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendLocation(String chatJid, double lat, double lng, String name, String address) {
         return client.sendLocation(chatJid, lat, lng, name, address);
+    }
+
+    /**
+     * Requests older messages of one chat from the primary phone; the
+     * answer arrives through {@code Listener.onHistorySync}.
+     */
+    public CompletableFuture<String> requestHistorySync(String chatJid,
+                                                        String oldestMsgId,
+                                                        boolean oldestMsgFromMe,
+                                                        int count,
+                                                        long oldestMsgTimestampMs) {
+        return client.requestHistorySync(chatJid, oldestMsgId,
+            oldestMsgFromMe, count, oldestMsgTimestampMs);
+    }
+
+    /** Requests a full history sync from the primary phone. */
+    public CompletableFuture<String> requestFullHistorySync() {
+        return client.requestFullHistorySync();
+    }
+
+    /** Downloads and extracts one history chunk manually. */
+    public CompletableFuture<HistorySyncManager.Chunk> downloadHistorySync(
+            Wa.Message.HistorySyncNotification notification) {
+        return client.downloadHistorySync(notification);
     }
 
     /**

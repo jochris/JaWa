@@ -15,6 +15,7 @@ public record LidMapping(String lid, String pn, Source source, long updatedAt) {
         BLOCKLIST(true),
         SELF(true),
         SERVER_NOTIFICATION(true),
+        HISTORY_SYNC(true),
         AUTHENTICATED_MESSAGE(false),
         UNTRUSTED_STANZA(false);
 

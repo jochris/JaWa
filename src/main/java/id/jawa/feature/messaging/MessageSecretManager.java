@@ -109,7 +109,20 @@ public final class MessageSecretManager {
         Wa.Message inner = unwrap(message);
         byte[] secret = secretOf(message);
         if (secret == null) secret = secretOf(inner);
-        if (secret == null || secret.length != 32) return false;
+        return captureWithSecret(chatJid, senderJid, msgId, message, secret,
+            timestamp);
+    }
+
+    /**
+     * Captures a secret carried outside the message body, as history sync
+     * does in {@code WebMessageInfo.messageSecret}, keeping poll metadata
+     * from the message itself.
+     */
+    public boolean captureWithSecret(String chatJid, String senderJid,
+                                     String msgId, Wa.Message message,
+                                     byte[] secret, long timestamp) {
+        if (msgId == null || secret == null || secret.length != 32) return false;
+        Wa.Message inner = unwrap(message);
         Wa.Message.PollCreationMessage poll = pollOf(inner);
         List<String> options = new ArrayList<>();
         String pollName = null;
@@ -129,6 +142,20 @@ public final class MessageSecretManager {
         boolean stored = false;
         for (String own : new LinkedHashSet<>(ownJids)) {
             if (own != null && capture(chatJid, own, msgId, message, timestamp)) {
+                stored = true;
+            }
+        }
+        return stored;
+    }
+
+    /** Own-message variant of {@link #captureWithSecret}. */
+    public boolean captureOwnWithSecret(String chatJid, List<String> ownJids,
+                                        String msgId, Wa.Message message,
+                                        byte[] secret, long timestamp) {
+        boolean stored = false;
+        for (String own : new LinkedHashSet<>(ownJids)) {
+            if (own != null && captureWithSecret(chatJid, own, msgId, message,
+                    secret, timestamp)) {
                 stored = true;
             }
         }

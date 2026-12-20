@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add Shortcake passkey-gated linking: `passkey_prologue_request` handling with inline or IQ-fetched WebAuthn request options, ADV-secret handoff proof with secret rotation, commit-reveal prologue, `crsc_continuation` nonce reveal and verification code, and AES-GCM encrypted pairing request. The WebAuthn assertion is delegated to an application `passkeyAssertionSigner` callback (no headless bypass), with `onPasskeyRequest`/`onPasskeyConfirmation`/`onPasskeyError` listener callbacks and manual `sendPasskeyResponse`/`sendPasskeyConfirmation` for applications that drive the ceremony themselves.
+
+- Add history sync: `HISTORY_SYNC_NOTIFICATION` chunks from the primary phone are downloaded (inline payload or encrypted `WhatsApp History Keys` media blob), zlib-inflated, decoded, deduplicated, and dispatched through `Listener.onHistorySync`, with `autoHistorySyncDownload` to opt out and `downloadHistorySync` for manual handling.
+- Extract state from history chunks into the persisted stores: authoritative LID/PN mappings (`phoneNumberToLidMappings` and conversation identity hints), conversation tctokens with sender timestamps, and per-message secrets from `WebMessageInfo.messageSecret` including poll metadata.
+- Add on-demand history requests: `requestHistorySync` for older messages of one chat, `requestFullHistorySync`, and `requestHistoryChunkRetry`, with full-history/chunk-retry peer answers surfaced through `Listener.onHistorySyncRequestResponse`. Pairing now advertises history-sync capabilities (inline bootstrap, on-demand ready).
+
 - Add app-state write path: pin, archive, mute, mark-as-read, contact save/remove, and label edit/association are uploaded as real syncd mutation patches (sync-first, newest shared key, resync-and-retry once on version conflict), replacing the previous non-protocol `xmlns="action"` IQs for pin/archive/mute.
 - Validate app-state MACs on the sync path: per-mutation index/value MACs, patch MAC, snapshot MAC, and the LtHash transition, with persisted per-collection version/hash/mutation state (files under `appstate-state/` or SQLite `appstate_collections`).
 - Track the newest shared app-state key by share timestamp for outgoing patches; fix inline snapshots being misdetected as external blob references.

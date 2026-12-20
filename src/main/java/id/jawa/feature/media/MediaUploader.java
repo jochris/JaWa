@@ -32,7 +32,8 @@ public final class MediaUploader {
         MediaCrypto.MediaType.IMAGE,    "image",
         MediaCrypto.MediaType.VIDEO,    "video",
         MediaCrypto.MediaType.AUDIO,    "audio",
-        MediaCrypto.MediaType.DOCUMENT, "document"
+        MediaCrypto.MediaType.DOCUMENT, "document",
+        MediaCrypto.MediaType.HISTORY,  "md-msg-hist"
     );
 
     private MediaUploader() {}

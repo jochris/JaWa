@@ -7,6 +7,7 @@ import id.jawa.proto.Wa;
 import id.jawa.domain.model.AuthCreds;
 import id.jawa.protocol.crypto.Bytes;
 import id.jawa.domain.model.Jid;
+import id.jawa.feature.history.HistorySyncManager;
 import id.jawa.protocol.crypto.Curve25519;
 
 import java.security.MessageDigest;
@@ -27,6 +28,7 @@ public final class ClientPayloadBuilder {
                 .setOs(DEFAULT_BROWSER[0])
                 .setPlatformType(Wa.DeviceProps.PlatformType.CHROME)
                 .setRequireFullSync(false)
+                .setHistorySyncConfig(HistorySyncManager.historySyncConfig())
                 .setVersion(Wa.DeviceProps.AppVersion.newBuilder()
                         .setPrimary(10).setSecondary(15).setTertiary(7).build())
                 .build();

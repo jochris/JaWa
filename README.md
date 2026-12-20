@@ -113,6 +113,9 @@ JaWaClient client = new JaWaClient(store)
 | `.maxIncomingRetryRequests(int)` | `10` | Caps answered retry requests per requester and message id. |
 | `.placeholderResendMaxAgeDays(int)` | `14` | Oldest message age eligible for placeholder resend; `0` disables the age check. |
 | `.placeholderResendDelaySeconds(int)` | `5` | Delay before placeholder request after a decrypt failure, cancelled if the sender resends first. |
+| `.autoHistorySyncDownload(boolean)` | `true` | Downloads, decodes, and extracts history-sync chunks pushed by the primary phone. |
+| `.passkeyAssertionSigner(AssertionSigner)` | `null` | WebAuthn assertion signer for Shortcake passkey-gated linking; the assertion must come from the account owner's authenticator. |
+| `.autoPasskeyConfirmation(boolean)` | `true` | Auto-confirms Shortcake linking when a pairing handoff proof skips the code-matching UX. |
 
 ---
 
@@ -152,6 +155,8 @@ Use the interactive directory below to learn the basic workflow and quickly jump
 | 10 | **Companion Privacy Receipts** | Mark read locally without sending blue ticks (read-self and played-self) | [View Guide & Code](#privacy-receipts) |
 | 32 | **Polls, Votes & Encrypted Add-ons** | Persistent message secrets, send/decrypt poll votes, enc reactions/comments, event responses, secret edits | [View Guide & Code](#poll-votes) |
 | 33 | **Retry Receipts & Placeholder Resend** | Automatic re-encryption for devices that failed to decrypt, sender-key recovery, and unavailable-message recovery from the primary phone | [View Guide & Code](#retry-resend) |
+| 34 | **History Sync & On-Demand History** | Bootstrap/recent/full/on-demand chat history chunks with LID, tctoken, and message-secret extraction | [View Guide & Code](#history-sync) |
+| 35 | **Passkey (Shortcake) Linking** | WebAuthn-gated companion linking with assertion signer callback, handoff proof, and verification code | [View Guide & Code](#passkey-linking) |
 
 #### 📸 3. Media, Documents & Stickers
 | No | Feature & Topic | Description | Direct Navigation |
@@ -339,6 +344,73 @@ client.listener(new JaWaClient.Listener() {
     }
 });
 ```
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
+
+<a id="history-sync"></a>
+### History Sync & On-Demand History
+
+History chunks pushed by the primary phone (`HISTORY_SYNC_NOTIFICATION`) are handled automatically: inline bootstrap payloads are inflated directly, larger chunks are downloaded as encrypted media (`WhatsApp History Keys`), hash-verified, zlib-inflated, decoded into `HistorySync`, and deduplicated per chunk. Before `Listener.onHistorySync(chunk)` runs, JaWa extracts the state history carries into the persisted stores: authoritative LID/PN mappings, conversation tctokens (with sender timestamps, so bucket re-issuance does not restart), and per-message secrets from `WebMessageInfo.messageSecret` including poll metadata, so poll votes and encrypted add-ons on historical messages decrypt later. Downloaded blobs are deleted from the CDN afterwards. Set `.autoHistorySyncDownload(false)` to receive the raw notification through `onMessage` and call `client.downloadHistorySync(notification)` yourself.
+
+Older messages of one chat can be requested on demand; the answer arrives as another chunk with sync type `ON_DEMAND`. Full-history and chunk-retry peer answers surface through `onHistorySyncRequestResponse`.
+
+```java
+client.listener(new JaWaClient.Listener() {
+    @Override
+    public void onHistorySync(HistorySyncManager.Chunk chunk) {
+        System.out.println(chunk.sync().getSyncType() + ": "
+            + chunk.conversations().size() + " chats, "
+            + chunk.messages().size() + " messages, extracted "
+            + chunk.extraction().lidMappings() + " mappings, "
+            + chunk.extraction().privacyTokens() + " tctokens, "
+            + chunk.extraction().messageSecrets() + " secrets");
+    }
+});
+
+// 50 messages before the oldest known message of a chat
+client.messages().requestHistorySync(chatJid, oldestMsgId, false, 50,
+    oldestMsgTimestampMs);
+
+// Or ask the phone for a full history sync
+client.messages().requestFullHistorySync();
+```
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
+<a id="passkey-linking"></a>
+### Passkey (Shortcake) Linking
+
+Some accounts are gated behind a passkey: after QR or pairing-code registration the server pushes `passkey_prologue_request` instead of completing the link, and the account owner must produce a WebAuthn assertion with their own authenticator. There is no headless bypass; JaWa drives the Shortcake (CRSC) handshake (prologue with commit-reveal ephemeral identity, ADV-secret handoff proof with secret rotation, companion nonce reveal, verification code, and the AES-GCM encrypted pairing request) and delegates only the assertion to your signer.
+
+```java
+client.passkeyAssertionSigner(options ->
+    myAuthenticator.sign(options.rawJson())); // CompletableFuture<Assertion>
+
+client.listener(new JaWaClient.Listener() {
+    @Override
+    public void onPasskeyRequest(PasskeyPairing.RequestOptions options,
+                                 boolean hasSigner) {
+        System.out.println("Passkey required, rpId=" + options.rpId());
+    }
+
+    @Override
+    public void onPasskeyConfirmation(PasskeyPairing.Confirmation confirmation) {
+        if (!confirmation.skipHandoffUX()) {
+            System.out.println("Confirm this code on your phone: "
+                + confirmation.code());
+            // After the user confirms it matches:
+            // client.sendPasskeyConfirmation();
+        }
+    }
+});
+```
+
+Without a signer, `onPasskeyRequest` still fires and the application can obtain the assertion itself (for example in a `web.whatsapp.com` browser context) and call `client.sendPasskeyResponse(assertion)`. When a valid handoff proof lets both sides skip the code-matching UX, JaWa confirms automatically unless `.autoPasskeyConfirmation(false)` is set.
 
 [↑ Back to Feature Directory](#feature-directory)
 

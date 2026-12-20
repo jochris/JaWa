@@ -49,6 +49,7 @@ import id.jawa.feature.appstate.AppStateStateStore;
 import id.jawa.feature.appstate.FileAppStateKeyStorage;
 import id.jawa.feature.appstate.PatchName;
 import id.jawa.feature.identity.IdentityManager;
+import id.jawa.feature.history.HistorySyncManager;
 import id.jawa.feature.identity.PrivacyTokenStanzas;
 import id.jawa.feature.media.MediaConn;
 import id.jawa.feature.media.MediaCrypto;
@@ -69,6 +70,7 @@ import id.jawa.feature.messaging.UsyncQuery;
 import id.jawa.feature.pairing.ClientPayloadBuilder;
 import id.jawa.feature.pairing.PairingCodeHandler;
 import id.jawa.feature.pairing.PairingHandler;
+import id.jawa.feature.pairing.PasskeyPairing;
 import id.jawa.feature.signal.JaWaProtocolStore;
 import id.jawa.feature.signal.PreKeyBundleFetcher;
 import id.jawa.feature.signal.PreKeyManager;
@@ -198,6 +200,26 @@ public final class JaWaClient implements AutoCloseable {
         default void onPaired(String jid, String pushName, String platform) {}
 
         /**
+         * Called when the server gates linking behind a passkey (Shortcake).
+         * When a signer is configured JaWa drives the flow automatically;
+         * otherwise the application must obtain an assertion from the
+         * account owner's authenticator and call
+         * {@link JaWaClient#sendPasskeyResponse}.
+         */
+        default void onPasskeyRequest(PasskeyPairing.RequestOptions options,
+                                      boolean hasSigner) {}
+
+        /**
+         * Called with the Shortcake verification code. Show it to the user
+         * and call {@link JaWaClient#sendPasskeyConfirmation} once they
+         * confirm it matches the phone, unless {@code skipHandoffUX} is set.
+         */
+        default void onPasskeyConfirmation(PasskeyPairing.Confirmation confirmation) {}
+
+        /** Called when passkey linking fails. */
+        default void onPasskeyError(Throwable error, boolean continuation) {}
+
+        /**
          * Called when the encrypted Noise transport handshake finishes and connection is established.
          */
         default void onConnected() {}
@@ -238,6 +260,21 @@ public final class JaWaClient implements AutoCloseable {
          * @param count Number of app state keys downloaded
          */
         default void onAppStateKeysReceived(int count) {}
+
+        /**
+         * Called for every decoded history-sync chunk (initial bootstrap,
+         * recent/full, push-name, and on-demand answers). LID mappings,
+         * tctokens, and message secrets in the chunk are already extracted
+         * into the persisted stores when this runs.
+         */
+        default void onHistorySync(HistorySyncManager.Chunk chunk) {}
+
+        /**
+         * Called when the primary phone answers a full-history or
+         * chunk-retry peer request.
+         */
+        default void onHistorySyncRequestResponse(
+                HistorySyncManager.RequestResponse response) {}
 
         /**
          * Called when app state mutations are processed (e.g. contact sync, chat history sync).
@@ -296,6 +333,9 @@ public final class JaWaClient implements AutoCloseable {
     private AppStateManager appStateManager;
     private JaWaProtocolStore protocolStore;
     private PairingCodeHandler pairCodeHandler;
+    private final PasskeyPairing passkeyPairing = new PasskeyPairing();
+    private volatile PasskeyPairing.AssertionSigner passkeyAssertionSigner;
+    private boolean autoPasskeyConfirmation = true;
     private ScheduledExecutorService keepalive;
     private Listener listener = new Listener() {};
     private FrameSocket frame;
@@ -319,6 +359,11 @@ public final class JaWaClient implements AutoCloseable {
     private boolean autoIgnoreOfflineMessages = true;
     private int offlineMessageGracePeriodSec = 2;
     private boolean autoRetryResend = true;
+    private boolean autoHistorySyncDownload = true;
+    private final Set<String> historyChunksInFlight =
+        ConcurrentHashMap.newKeySet();
+    private final Set<String> historyChunksDone =
+        ConcurrentHashMap.newKeySet();
     private boolean autoPlaceholderResend = true;
     private int maxIncomingRetryRequests = 10;
     private long placeholderResendMaxAgeDays = 14;
@@ -766,6 +811,155 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     public long placeholderResendDelaySeconds() { return placeholderResendDelaySeconds; }
+
+    /**
+     * Enables or disables automatic download and decoding of history-sync
+     * chunks pushed by the primary phone. When disabled, notifications are
+     * only surfaced through {@code onMessage} for manual
+     * {@link #downloadHistorySync} handling.
+     */
+    public JaWaClient autoHistorySyncDownload(boolean enabled) {
+        this.autoHistorySyncDownload = enabled;
+        return this;
+    }
+
+    public boolean autoHistorySyncDownload() { return autoHistorySyncDownload; }
+
+    /**
+     * Sets the WebAuthn assertion signer used when the server gates linking
+     * behind a passkey (Shortcake). The signer must produce an assertion
+     * from the account owner's own authenticator; JaWa never touches
+     * passkey material. Without a signer, the request is surfaced through
+     * {@link Listener#onPasskeyRequest} for manual handling.
+     */
+    public JaWaClient passkeyAssertionSigner(PasskeyPairing.AssertionSigner signer) {
+        this.passkeyAssertionSigner = signer;
+        return this;
+    }
+
+    public boolean hasPasskeyAssertionSigner() { return passkeyAssertionSigner != null; }
+
+    /**
+     * Enables or disables automatic confirmation when a valid pairing
+     * handoff proof lets both sides skip the code-matching UX.
+     */
+    public JaWaClient autoPasskeyConfirmation(boolean enabled) {
+        this.autoPasskeyConfirmation = enabled;
+        return this;
+    }
+
+    public boolean autoPasskeyConfirmation() { return autoPasskeyConfirmation; }
+
+    /** Shortcake passkey linking state machine. */
+    public PasskeyPairing passkeyPairing() { return passkeyPairing; }
+
+    /**
+     * Sends a WebAuthn assertion obtained from the owner's authenticator,
+     * completing the passkey prologue. Call after
+     * {@link Listener#onPasskeyRequest} when no signer is configured.
+     */
+    public CompletableFuture<BinaryNode> sendPasskeyResponse(
+            PasskeyPairing.Assertion assertion) {
+        return sendIqAsync(PasskeyPairing.buildGetRefIq(newIqId()))
+            .thenCompose(resp -> {
+                if ("error".equals(resp.attr("type"))) {
+                    throw new IllegalStateException("get ref rejected: " + resp);
+                }
+                String ref = PasskeyPairing.parseRef(resp);
+                return sendIqAsync(passkeyPairing.buildPrologueIq(
+                    newIqId(), assertion, ref));
+            })
+            .thenApply(resp -> {
+                if ("error".equals(resp.attr("type"))) {
+                    throw new IllegalStateException("passkey prologue rejected: " + resp);
+                }
+                return resp;
+            });
+    }
+
+    /**
+     * Confirms the Shortcake verification code and sends the encrypted
+     * pairing request that finishes linking.
+     */
+    public CompletableFuture<BinaryNode> sendPasskeyConfirmation() {
+        BinaryNode iq = passkeyPairing.buildConfirmationIq(newIqId(), creds);
+        return sendIqAsync(iq).thenApply(resp -> {
+            if ("error".equals(resp.attr("type"))) {
+                throw new IllegalStateException(
+                    "encrypted pairing request rejected: " + resp);
+            }
+            passkeyPairing.clear();
+            return resp;
+        });
+    }
+
+    private void handlePasskeyPrologueRequest(BinaryNode node) {
+        if (!Jid.SERVER_WHATSAPP.equals(node.attr("from"))) {
+            LOG.warn("Ignoring passkey notification from non-server JID {}",
+                node.attr("from"));
+            return;
+        }
+        Thread.ofVirtual().name("jawa-passkey").start(() -> {
+            try {
+                PasskeyPairing.RequestOptions options;
+                try {
+                    options = PasskeyPairing.parseRequestOptions(node);
+                } catch (Throwable parseError) {
+                    BinaryNode resp = sendIqAsync(
+                        PasskeyPairing.buildGetRequestOptionsIq(newIqId())).join();
+                    if ("error".equals(resp.attr("type"))) throw parseError;
+                    options = PasskeyPairing.parseRequestOptions(resp);
+                }
+                passkeyPairing.stashHandoffKey(creds.advSecretKey);
+                creds.advSecretKey = Bytes.random(32);
+                try { store.save(creds); }
+                catch (Exception e) { LOG.warn("save creds after ADV rotation failed", e); }
+                PasskeyPairing.AssertionSigner signer = passkeyAssertionSigner;
+                try { listener.onPasskeyRequest(options, signer != null); }
+                catch (Throwable t) { LOG.warn("listener.onPasskeyRequest threw", t); }
+                if (signer == null) {
+                    LOG.warn("Passkey linking required but no assertion signer configured");
+                    return;
+                }
+                PasskeyPairing.Assertion assertion = signer.sign(options).join();
+                sendPasskeyResponse(assertion).join();
+                LOG.info("Passkey prologue sent, waiting for continuation");
+            } catch (Throwable t) {
+                LOG.warn("Passkey prologue failed", t);
+                try { listener.onPasskeyError(t, false); }
+                catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private void handlePasskeyContinuation(BinaryNode node) {
+        if (!Jid.SERVER_WHATSAPP.equals(node.attr("from"))) {
+            LOG.warn("Ignoring passkey continuation from non-server JID {}",
+                node.attr("from"));
+            return;
+        }
+        Thread.ofVirtual().name("jawa-passkey-continuation").start(() -> {
+            try {
+                PasskeyPairing.Confirmation confirmation =
+                    passkeyPairing.handleContinuation(node);
+                BinaryNode resp = sendIqAsync(
+                    passkeyPairing.buildNonceIq(newIqId())).join();
+                if ("error".equals(resp.attr("type"))) {
+                    throw new IllegalStateException("companion nonce rejected: " + resp);
+                }
+                try { listener.onPasskeyConfirmation(confirmation); }
+                catch (Throwable t) { LOG.warn("listener.onPasskeyConfirmation threw", t); }
+                if (confirmation.skipHandoffUX() && autoPasskeyConfirmation) {
+                    sendPasskeyConfirmation().join();
+                    LOG.info("Passkey linking confirmed via handoff proof");
+                }
+            } catch (Throwable t) {
+                LOG.warn("Passkey continuation failed", t);
+                try { listener.onPasskeyError(t, true); }
+                catch (Throwable ignored) {}
+            }
+        });
+    }
 
     /**
      * Sets the application fallback used to find originally sent messages
@@ -2958,6 +3152,12 @@ public final class JaWaClient implements AutoCloseable {
                             received.jid(), received.token(), received.timestamp());
                     }
                 }
+                if ("passkey_prologue_request".equals(type)) {
+                    handlePasskeyPrologueRequest(node);
+                }
+                if ("crsc_continuation".equals(type)) {
+                    handlePasskeyContinuation(node);
+                }
                 if ("devices".equals(type) && from != null) {
                     deviceCache.remove(from);
                     Jid j = Jid.parse(from);
@@ -3221,6 +3421,9 @@ public final class JaWaClient implements AutoCloseable {
             sendDeliveryReceipt(message);
         }
 
+        if (handleHistorySyncNotification(decoded)) {
+            return;
+        }
         if (handlePlaceholderResponse(decoded)) {
             return;
         }
@@ -3258,6 +3461,13 @@ public final class JaWaClient implements AutoCloseable {
             LOG.warn("Dropping placeholder resend response from non-own sender {}",
                 decoded.senderJid());
             return true;
+        }
+        for (HistorySyncManager.RequestResponse response
+                : HistorySyncManager.parseRequestResponses(decoded.message())) {
+            try { listener.onHistorySyncRequestResponse(response); }
+            catch (Throwable t) {
+                LOG.warn("listener.onHistorySyncRequestResponse threw", t);
+            }
         }
         List<MessageReceiver.Decoded> recovered =
             RetryManager.parsePlaceholderResponse(decoded.message(), decoded.msgId());
@@ -3576,6 +3786,144 @@ public final class JaWaClient implements AutoCloseable {
                     messageSendLock.unlock();
                 }
             });
+    }
+
+
+    /**
+     * Downloads (or inflates inline), decodes, and extracts one history
+     * chunk. LID mappings, tctokens, and message secrets are persisted
+     * before the returned future completes.
+     */
+    public CompletableFuture<HistorySyncManager.Chunk> downloadHistorySync(
+            Wa.Message.HistorySyncNotification notification) {
+        if (notification == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalArgumentException("notification is null"));
+        }
+        CompletableFuture<byte[]> payload;
+        if (HistorySyncManager.hasInlinePayload(notification)) {
+            payload = CompletableFuture.completedFuture(
+                notification.getInitialHistBootstrapInlinePayload()
+                    .toByteArray());
+        } else if (!notification.getDirectPath().isBlank()
+                && notification.getMediaKey().size() == 32) {
+            payload = downloadMedia(null, notification.getDirectPath(),
+                notification.getMediaKey().toByteArray(),
+                notification.getFileEncSha256().toByteArray(),
+                MediaCrypto.MediaType.HISTORY);
+        } else {
+            return CompletableFuture.failedFuture(new IllegalArgumentException(
+                "history notification has no inline payload or media blob"));
+        }
+        return payload.thenApplyAsync(deflated -> {
+            try {
+                if (deflated == null) {
+                    throw new IOException("history blob download failed");
+                }
+                HistorySyncManager.verifyPayloadHash(notification, deflated);
+                Wa.HistorySync sync =
+                    HistorySyncManager.decodePayload(deflated);
+                HistorySyncManager.Chunk chunk = HistorySyncManager.process(
+                    notification, sync, identityManager, messageSecrets,
+                    ownJids());
+                syncLegacyLidMap();
+                return chunk;
+            } catch (IOException e) {
+                throw new CompletionException(e);
+            }
+        });
+    }
+
+    /**
+     * Requests up to {@code count} older messages of one chat from the
+     * primary phone. The answer arrives through
+     * {@link Listener#onHistorySync} with sync type {@code ON_DEMAND}.
+     *
+     * @return future resolving to the peer request message id
+     */
+    public CompletableFuture<String> requestHistorySync(String chatJid,
+                                                        String oldestMsgId,
+                                                        boolean oldestMsgFromMe,
+                                                        int count,
+                                                        long oldestMsgTimestampMs) {
+        String accountLid = creds != null ? IdentityManager.bare(creds.meLid)
+            : null;
+        return sendPeerMessage(HistorySyncManager.buildOnDemandRequest(
+            chatJid, oldestMsgId, oldestMsgFromMe, count,
+            oldestMsgTimestampMs, accountLid));
+    }
+
+    /**
+     * Requests a full history sync from the primary phone. Progress and
+     * chunks arrive through {@link Listener#onHistorySync}; the phone's
+     * accept/decline answer through
+     * {@link Listener#onHistorySyncRequestResponse}.
+     */
+    public CompletableFuture<String> requestFullHistorySync() {
+        return sendPeerMessage(HistorySyncManager.buildFullHistoryRequest());
+    }
+
+    /** Asks the primary phone to regenerate one failed history chunk. */
+    public CompletableFuture<String> requestHistoryChunkRetry(
+            Wa.Message.HistorySyncNotification notification,
+            String chunkNotificationId) {
+        return sendPeerMessage(HistorySyncManager.buildChunkRetryRequest(
+            notification, chunkNotificationId));
+    }
+
+    /**
+     * History notifications are self-only protocol messages. Automatic
+     * download runs off the reader thread; duplicates of a chunk already
+     * processed are dropped.
+     *
+     * @return true when the decoded message was a history notification
+     */
+    private boolean handleHistorySyncNotification(
+            MessageReceiver.Decoded decoded) {
+        var notification = HistorySyncManager.notificationOf(decoded.message());
+        if (notification.isEmpty()) return false;
+        if (!isOwnSender(decoded.senderJid())) {
+            LOG.warn("Dropping history sync notification from non-own sender {}",
+                decoded.senderJid());
+            return true;
+        }
+        if (!autoHistorySyncDownload) return false;
+        Wa.Message.HistorySyncNotification notif = notification.get();
+        String key = notif.getSyncType() + "\n" + notif.getChunkOrder()
+            + "\n" + notif.getOriginalMessageId();
+        if (historyChunksDone.contains(key)
+                || !historyChunksInFlight.add(key)) {
+            LOG.debug("Skipping duplicate history chunk {}", key);
+            return true;
+        }
+        downloadHistorySync(notif).whenComplete((chunk, err) -> {
+            historyChunksInFlight.remove(key);
+            if (err != null) {
+                LOG.warn("History sync chunk {} failed: {}", key,
+                    err.toString());
+                return;
+            }
+            if (historyChunksDone.size() > 512) historyChunksDone.clear();
+            historyChunksDone.add(key);
+            LOG.info("History sync {} chunk {}: {} conversations, "
+                    + "{} messages, extracted {} mappings, {} tctokens, "
+                    + "{} secrets",
+                notif.getSyncType(), notif.getChunkOrder(),
+                chunk.conversations().size(), chunk.messages().size(),
+                chunk.extraction().lidMappings(),
+                chunk.extraction().privacyTokens(),
+                chunk.extraction().messageSecrets());
+            try { listener.onHistorySync(chunk); }
+            catch (Throwable t) {
+                LOG.warn("listener.onHistorySync threw", t);
+            }
+            if (!notif.getDirectPath().isBlank()) {
+                deleteMedia(notif.getDirectPath(),
+                    notif.getFileEncSha256().toByteArray(),
+                    MediaCrypto.MediaType.HISTORY);
+            }
+        });
+        return true;
     }
 
     /**

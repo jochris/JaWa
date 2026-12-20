@@ -17,7 +17,8 @@ public final class MediaCrypto {
         IMAGE("WhatsApp Image Keys"),
         VIDEO("WhatsApp Video Keys"),
         AUDIO("WhatsApp Audio Keys"),
-        DOCUMENT("WhatsApp Document Keys");
+        DOCUMENT("WhatsApp Document Keys"),
+        HISTORY("WhatsApp History Keys");
 
         private final byte[] info;
 

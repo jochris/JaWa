@@ -130,12 +130,24 @@ public final class IdentityManager {
     }
 
     public synchronized boolean storePrivacyToken(String jid, byte[] token, long timestamp) {
+        return storePrivacyToken(jid, token, timestamp, 0L);
+    }
+
+    /**
+     * Stores a received token with the sender-side issuance timestamp
+     * history sync carries, so bucket re-issuance does not restart.
+     * Older tokens never replace newer ones.
+     */
+    public synchronized boolean storePrivacyToken(String jid, byte[] token,
+                                                  long timestamp,
+                                                  long senderTimestamp) {
         String key = tokenStorageJid(jid);
         if (key == null || token == null || token.length == 0 || timestamp <= 0) return false;
         PrivacyToken existing = tokens.get(key);
         if (existing != null && existing.hasToken() && timestamp < existing.timestamp()) return false;
-        long senderTimestamp = existing == null ? 0 : existing.senderTimestamp();
-        return saveToken(new PrivacyToken(key, token, timestamp, senderTimestamp));
+        long mergedSender = Math.max(senderTimestamp,
+            existing == null ? 0 : existing.senderTimestamp());
+        return saveToken(new PrivacyToken(key, token, timestamp, mergedSender));
     }
 
     public synchronized boolean recordTokenIssuance(String jid, long now) {
