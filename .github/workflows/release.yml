@@ -3,12 +3,16 @@ name: release
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   release:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      HAS_MAVEN_TOKEN: ${{ secrets.MAVEN_CENTRAL_TOKEN != '' }}
+      HAS_GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,8 +45,13 @@ jobs:
           fi
           TAG="v$VERSION"
           if git rev-parse "$TAG" >/dev/null 2>&1; then
-            echo "tag $TAG already exists — skip release"
-            echo "publish=false" >> $GITHUB_OUTPUT
+            if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+              echo "tag $TAG already exists — manual run, publish to Maven Central only"
+              echo "publish=true" >> $GITHUB_OUTPUT
+            else
+              echo "tag $TAG already exists — skip release"
+              echo "publish=false" >> $GITHUB_OUTPUT
+            fi
             exit 0
           fi
           git config user.name  "github-actions[bot]"
@@ -53,24 +62,28 @@ jobs:
           echo "publish=true" >> $GITHUB_OUTPUT
 
       - name: Set up GPG signing key
-        if: steps.check_release.outputs.publish == 'true' && env.GPG_PRIVATE_KEY != ''
+        if: steps.check_release.outputs.publish == 'true' && env.HAS_GPG_KEY == 'true'
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
-          echo "$GPG_PRIVATE_KEY" | gpg --batch --import --pinentry-mode loopback || true
+          echo "$GPG_PRIVATE_KEY" | gpg --batch --import --pinentry-mode loopback
 
       - name: Deploy to Maven Central
-        if: steps.check_release.outputs.publish == 'true' && env.MAVEN_CENTRAL_TOKEN != ''
+        if: steps.check_release.outputs.publish == 'true' && env.HAS_MAVEN_TOKEN == 'true'
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_TOKEN: ${{ secrets.MAVEN_CENTRAL_TOKEN }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
-          if [[ -n "${{ secrets.GPG_PRIVATE_KEY }}" ]]; then
+          if [[ "$HAS_GPG_KEY" == "true" ]]; then
             mvn clean deploy -DskipTests -P release \
-              -Dgpg.passphrase="${{ secrets.GPG_PASSPHRASE }}"
+              -Dgpg.passphrase="$GPG_PASSPHRASE"
           else
-            echo "No GPG_PRIVATE_KEY found; deploying without signing profile"
+            echo "::warning::No GPG_PRIVATE_KEY secret; Maven Central requires signed artifacts, deploy will likely be rejected"
             mvn clean deploy -DskipTests
           fi
+
+      - name: Maven Central publish skipped
+        if: steps.check_release.outputs.publish == 'true' && env.HAS_MAVEN_TOKEN != 'true'
+        run: |
+          echo "::warning::MAVEN_CENTRAL_TOKEN secret is not set — skipping Maven Central publish. Add MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_TOKEN, GPG_PRIVATE_KEY and GPG_PASSPHRASE in Settings > Secrets and variables > Actions, then re-run this workflow manually."
