@@ -3,6 +3,8 @@ package id.jawa.feature.messaging;
 
 import com.google.protobuf.InvalidProtocolBufferException;
 import id.jawa.feature.bot.RichMessage;
+import id.jawa.feature.interactive.InteractiveMessages;
+import id.jawa.feature.payment.PaymentMessages;
 import id.jawa.feature.status.StatusMessages;
 import id.jawa.protocol.codec.BinaryNode;
 import id.jawa.proto.Wa;
@@ -261,7 +263,7 @@ public final class MessageReceiver {
             }
         }
 
-        String text = RichMessage.plainText(message);
+        String text = extractText(message);
 
         InteractiveResponse interactive = parseInteractive(message);
         LOG.debug("Decoded {} from {}{} (encType={}, text={}, interactive={})",
@@ -284,8 +286,30 @@ public final class MessageReceiver {
         if (message == null) return null;
         String rich = RichMessage.plainText(message);
         if (rich != null) return rich;
-        Wa.Message inner = MessageSecretManager.unwrap(message);
-        return RichMessage.plainText(inner);
+        String payment = PaymentMessages.plainText(message);
+        if (payment != null) return payment;
+        String interactive = InteractiveMessages.plainText(message);
+        if (interactive != null) return interactive;
+        Wa.Message associated = id.jawa.feature.media.MediaMessages.unwrapAssociated(message);
+        if (associated.hasAlbumMessage()) {
+            var album = associated.getAlbumMessage();
+            return "[Album " + album.getExpectedImageCount() + " image, "
+                + album.getExpectedVideoCount() + " video]";
+        }
+        if (associated.hasStickerPackMessage()) {
+            var pack = associated.getStickerPackMessage();
+            return "[Sticker pack " + pack.getName() + "]";
+        }
+        if (associated.hasStickerMessage()
+                && associated.getStickerMessage().hasAudioMessage()) {
+            return "[Sticker with sound]";
+        }
+        Wa.Message inner = MessageSecretManager.unwrap(associated);
+        String innerRich = RichMessage.plainText(inner);
+        if (innerRich != null) return innerRich;
+        String innerPayment = PaymentMessages.plainText(inner);
+        return innerPayment != null ? innerPayment
+            : InteractiveMessages.plainText(inner);
     }
 
     /**

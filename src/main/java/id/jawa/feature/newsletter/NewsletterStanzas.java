@@ -39,14 +39,16 @@ public final class NewsletterStanzas {
      */
     public static String mediaTypeOf(Wa.Message msg) {
         if (msg == null) return null;
-        Wa.Message inner = MessageSecretManager.unwrap(msg);
+        Wa.Message inner = MessageSecretManager.unwrap(
+            id.jawa.feature.media.MediaMessages.unwrapAssociated(msg));
         if (inner.hasImageMessage()) return "image";
         if (inner.hasVideoMessage()) return inner.getVideoMessage().getGifPlayback() ? "gif" : "video";
         if (inner.hasPtvMessage()) return "ptv";
         if (inner.hasAudioMessage()) return inner.getAudioMessage().getPtt() ? "ptt" : "audio";
         if (inner.hasDocumentMessage()) return "document";
         if (inner.hasStickerMessage()) return "sticker";
-        if (inner.hasStickerPackMessage()) return "sticker-pack";
+        if (inner.hasAlbumMessage()) return "collection";
+        if (inner.hasStickerPackMessage() || inner.hasAudioStickerPackMessage()) return "sticker_pack";
         if (inner.hasContactMessage() || inner.hasContactsArrayMessage()) return "vcard";
         if (inner.hasExtendedTextMessage()
                 && !inner.getExtendedTextMessage().getMatchedText().isEmpty()) return "url";
@@ -64,10 +66,18 @@ public final class NewsletterStanzas {
         attrs.put("to", newsletterJid);
         attrs.put("id", msgId);
         List<BinaryNode> content = new ArrayList<>();
+        Map<String, String> meta = new LinkedHashMap<>();
+        var association = id.jawa.feature.media.MediaMessages.associationOf(msg);
+        if (association != null) {
+            meta.put("message_association_type",
+                association.getAssociationType().name().toLowerCase(java.util.Locale.ROOT));
+        }
         if (isPollCreation(msg)) {
             attrs.put("type", "poll");
+            meta.put("polltype", "creation");
+            meta.put("contenttype", "text");
+            content.add(new BinaryNode("meta", meta, null));
             content.add(new BinaryNode("plaintext", Map.of(), msg.toByteArray()));
-            content.add(new BinaryNode("meta", Map.of("polltype", "creation"), null));
         } else {
             String mediaType = mediaTypeOf(msg);
             if (mediaType != null) {
@@ -75,10 +85,12 @@ public final class NewsletterStanzas {
                 if (mediaHandle != null && !mediaHandle.isBlank()) {
                     attrs.put("media_id", mediaHandle);
                 }
+                if (!meta.isEmpty()) content.add(new BinaryNode("meta", meta, null));
                 content.add(new BinaryNode("plaintext",
                     Map.of("mediatype", mediaType), msg.toByteArray()));
             } else {
                 attrs.put("type", "text");
+                if (!meta.isEmpty()) content.add(new BinaryNode("meta", meta, null));
                 content.add(new BinaryNode("plaintext", Map.of(), msg.toByteArray()));
             }
         }

@@ -1434,6 +1434,14 @@ message ContextInfo {
         MOTION_PHOTO_CHILD = 6;
         HEVC_VIDEO_PARENT = 7;
         HEVC_VIDEO_CHILD = 8;
+        AV1_VIDEO_PARENT = 9;
+        AV1_VIDEO_CHILD = 10;
+        STREAMED_VIDEO_PARENT = 11;
+        STREAMED_VIDEO_CHILD = 12;
+        ORIGINAL_VIDEO_CHILD = 13;
+        ORIGINAL_IMAGE_CHILD = 14;
+        STREAMED_HEVC_VIDEO_CHILD = 15;
+        AVIF_IMAGE_CHILD = 16;
     }
     message QuestionReplyQuotedMessage {
         optional int32 serverQuestionId = 1;
@@ -2161,6 +2169,10 @@ message Message {
     optional StatusQuotedMessage statusQuotedMessage = 109;
     optional StatusStickerInteractionMessage statusStickerInteractionMessage = 110;
     optional PollCreationMessage pollCreationMessageV5 = 111;
+    optional PollCreationMessage pollCreationMessageV6 = 119;
+    optional PollAddOptionMessage pollAddOptionMessage = 121;
+    optional FutureProofMessage audioStickerMessage = 134;
+    optional FutureProofMessage audioStickerPackMessage = 142;
     optional NewsletterFollowerInviteMessage newsletterFollowerInviteMessageV2 = 113;
     optional PollResultSnapshotMessage pollResultSnapshotMessageV3 = 114;
     message AlbumMessage {
@@ -3240,6 +3252,9 @@ message Message {
         optional Message.PollContentType pollContentType = 6;
         optional Message.PollType pollType = 7;
         optional Option correctAnswer = 8;
+        optional int64 endTime = 9;
+        optional bool hideParticipantName = 10;
+        optional bool allowAddOption = 11;
         message Option {
             optional string optionName = 1;
             optional string optionHash = 2;
@@ -3276,6 +3291,12 @@ message Message {
     }
 
     message PollUpdateMessageMetadata {
+    }
+
+    message PollAddOptionMessage {
+        optional MessageKey pollCreationMessageKey = 1;
+        optional Message.PollCreationMessage.Option addOption = 2;
+        optional Message.PollUpdateMessageMetadata metadata = 3;
     }
 
     message PollVoteMessage {
@@ -3504,6 +3525,9 @@ message Message {
         optional bool isLottie = 21;
         optional string accessibilityLabel = 22;
         optional Message.MediaKeyDomain mediaKeyDomain = 23;
+        optional int32 premium = 24;
+        optional string emojis = 25;
+        optional AudioMessage audioMessage = 26;
     }
 
     message StickerPackMessage {
@@ -3536,6 +3560,14 @@ message Message {
             optional string accessibilityLabel = 4;
             optional bool isLottie = 5;
             optional string mimetype = 6;
+            optional int32 premium = 7;
+            optional Audio audio = 8;
+            message Audio {
+                optional string fileName = 1;
+                optional bytes fileSha256 = 2;
+                optional string mimetype = 3;
+                optional bytes waveform = 4;
+            }
         }
 
         enum StickerPackOrigin {
@@ -3703,6 +3735,13 @@ message MessageAssociation {
         STATUS_ADD_YOURS_DIWALI = 17;
         STATUS_REACTION = 18;
         HEVC_VIDEO_DUAL_UPLOAD = 19;
+        POLL_ADD_OPTION = 20;
+        AV1_VIDEO_DUAL_UPLOAD = 21;
+        STREAMED_HD_VIDEO_DUAL_UPLOAD = 22;
+        ORIGINAL_VIDEO_DUAL_UPLOAD = 23;
+        ORIGINAL_IMAGE_DUAL_UPLOAD = 24;
+        STREAMED_HEVC_VIDEO_DUAL_UPLOAD = 25;
+        AVIF_IMAGE_DUAL_UPLOAD = 26;
     }
 }
 

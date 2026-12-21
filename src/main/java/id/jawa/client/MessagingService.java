@@ -2,6 +2,7 @@ package id.jawa.client;
 
 import id.jawa.feature.bot.RichMessage;
 import id.jawa.feature.history.HistorySyncManager;
+import id.jawa.feature.interactive.InteractiveMessages;
 import id.jawa.feature.messaging.DecryptedAddon;
 import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.feature.messaging.MessageReceiver;
@@ -166,6 +167,54 @@ public final class MessagingService {
 
     public CompletableFuture<String> sendPoll(String chatJid, String title, List<String> options, int selectableCount) {
         return client.sendPoll(chatJid, title, options, selectableCount);
+    }
+
+    /** Extended poll (V6 end time / hidden voters / add-option). */
+    public CompletableFuture<String> sendAdvancedPoll(String chatJid, String title,
+            List<String> options, int selectableCount,
+            InteractiveMessages.PollOptions pollOptions) {
+        return client.sendAdvancedPoll(chatJid, title, options,
+            selectableCount, pollOptions);
+    }
+
+    /** Quiz poll with a correct answer. */
+    public CompletableFuture<String> sendQuiz(String chatJid, String title,
+            List<String> options, String correctAnswer) {
+        return client.sendQuiz(chatJid, title, options, correctAnswer);
+    }
+
+    /** Image poll with one uploaded image per option. */
+    public CompletableFuture<String> sendImagePoll(String chatJid, String title,
+            List<JaWaClient.ImagePollOptionInput> options, int selectableCount) {
+        return client.sendImagePoll(chatJid, title, options, selectableCount);
+    }
+
+    /** Adds one option to an existing poll. */
+    public CompletableFuture<String> addPollOption(String chatJid,
+            String pollMsgId, String pollSenderJid, String optionName) {
+        return client.addPollOption(chatJid, pollMsgId, pollSenderJid, optionName);
+    }
+
+    /** Hydrated template message. */
+    public CompletableFuture<String> sendTemplate(String chatJid, String title,
+            String body, String footer, String templateId,
+            List<InteractiveMessages.TemplateButton> buttons) {
+        return client.sendTemplate(chatJid, title, body, footer, templateId,
+            buttons);
+    }
+
+    /** Calendar event. */
+    public CompletableFuture<String> sendEvent(String chatJid,
+            InteractiveMessages.EventDetails event) {
+        return client.sendEvent(chatJid, event);
+    }
+
+    /** Encrypted RSVP to a stored-secret event. */
+    public CompletableFuture<String> sendEventRsvp(String chatJid,
+            String eventMsgId, String eventSenderJid,
+            InteractiveMessages.Rsvp rsvp, int extraGuests) {
+        return client.sendEventRsvp(chatJid, eventMsgId, eventSenderJid, rsvp,
+            extraGuests);
     }
 
     /**

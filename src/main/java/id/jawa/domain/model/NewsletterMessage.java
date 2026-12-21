@@ -2,19 +2,10 @@ package id.jawa.domain.model;
 
 import id.jawa.proto.Wa;
 
+import java.util.List;
 import java.util.Map;
 
-/**
- * A message published in a WhatsApp newsletter channel.
- *
- * @param serverId Monotonic sequence server ID in the newsletter
- * @param messageId Unique message ID string
- * @param type Payload type (e.g. "text", "image", "video")
- * @param timestamp Epoch timestamp seconds of publication
- * @param viewsCount Total recorded views count for this broadcast
- * @param reactionCounts Map of emoji reaction strings to their aggregated counts
- * @param message The parsed Protobuf message payload
- */
+/** A message published in a WhatsApp newsletter channel. */
 public record NewsletterMessage(
     long serverId,
     String messageId,
@@ -22,5 +13,22 @@ public record NewsletterMessage(
     long timestamp,
     int viewsCount,
     Map<String, Integer> reactionCounts,
-    Wa.Message message
-) {}
+    Wa.Message message,
+    String edit,
+    boolean sender,
+    Integer forwardsCount,
+    Integer responsesCount,
+    Map<String, Integer> voteCounts,
+    Map<String, String> meta,
+    String adminProfileId,
+    String adminProfileName,
+    String adminProfilePictureDirectPath
+) {
+    public NewsletterMessage(long serverId, String messageId, String type,
+                             long timestamp, int viewsCount,
+                             Map<String, Integer> reactionCounts,
+                             Wa.Message message) {
+        this(serverId, messageId, type, timestamp, viewsCount, reactionCounts,
+            message, null, false, null, null, Map.of(), Map.of(), null, null, null);
+    }
+}

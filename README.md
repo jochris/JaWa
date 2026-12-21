@@ -198,6 +198,9 @@ Use the interactive directory below to learn the basic workflow and quickly jump
 | 26 | **Business Profiles & USync Info** | Query operating hours, address, email, categories, and multi-field USync | [View Guide & Code](#biz-usync) |
 | 27 | **Order Details (Business Commerce)** | Parse checkout order details, items, currency, and total amount | [View Guide & Code](#order-details) |
 | 36 | **Catalog & Business Tools** | Browse catalog/collections/products via MEX, edit business profile, quick replies, greeting/away automation, SMB chat assignment | [View Guide & Code](#catalog-business) |
+| 37 | **Payments & Checkout** | Payment request/send/decline/cancel, invoice, order card, review-and-pay and payment-info native flows, order status | [View Guide & Code](#payments-checkout) |
+| 38 | **Interactive Templates, Poll V6, Quiz, Image Polls & Events** | Hydrated templates, catalog native-flow buttons, extended/quiz/image polls, add-option, calendar events with encrypted RSVP | [View Guide & Code](#interactive-polls-events) |
+| 39 | **Albums, HD Media, Sticker Packs & Media Retry** | Album association, HD image/video dual upload, sticker pack/sound, expired-CDN re-upload retry, channel media metadata | [View Guide & Code](#advanced-media) |
 | 28 | **Updating Push Name** | Update companion device display name broadcasted to contacts | [View Guide & Code](#push-name) |
 | 29 | **Meta AI Bot Discovery** | Discover WhatsApp Meta AI personas and bot accounts registered on server | [View Guide & Code](#bot-discovery) |
 
@@ -1692,6 +1695,162 @@ client.business().setAway(AutomatedMessages.Away.outsideBusinessHours(
                                      java.time.LocalTime.of(17, 0)))));
 client.business().handleAutomatedReply(chatJid, false).get();
 ```
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
+<a id="payments-checkout"></a>
+### 33. Payments & Checkout
+
+In-chat payment protocol messages use amounts in thousandths of the
+currency unit (`amount1000`). The Business checkout flows are interactive
+native-flow messages: `review_and_pay` carries the itemised
+`order_details` parameters and `payment_info` the same order payload,
+with integer `value`/`offset` amounts whose arithmetic must be exact
+(item amount x quantity sums to the subtotal; subtotal + tax + shipping
+- discount equals the total). Rendering and actual money movement
+depend on the recipient market and the business payment configuration
+named in `paymentSettingsJson`; JaWa builds the wire messages only.
+
+```java
+import id.jawa.feature.payment.PaymentMessages;
+import java.util.List;
+
+// Payment request: 50,000.00 IDR (amount in thousandths).
+client.business().requestPayment(chatJid, "IDR", 50_000_000L,
+    null, "Buat kopi", 0).get();
+
+// Decline / cancel a payment request by its message key.
+client.business().declinePaymentRequest(chatJid, requestKey).get();
+client.business().cancelPaymentRequest(chatJid, requestKey).get();
+
+// Review-and-pay checkout with an itemised order.
+PaymentMessages.Checkout checkout = PaymentMessages.Checkout.builder()
+    .referenceId("ORD-2026-001")
+    .type("physical-goods")
+    .currency("IDR")
+    .description("Pesanan kopi")
+    .items(List.of(
+        new PaymentMessages.Item("kopi-1", "Kopi Susu",
+            PaymentMessages.Amount.ofUnits(20_000), 2),
+        new PaymentMessages.Item(null, "Gula",
+            PaymentMessages.Amount.ofUnits(2_500), 1)))
+    .shipping(PaymentMessages.Amount.ofUnits(10_000))
+    .discount(PaymentMessages.Amount.ofUnits(5_000))
+    .totalAmount(PaymentMessages.Amount.ofUnits(47_500))
+    .build();
+client.business().reviewAndPay(chatJid,
+    "Silakan review pesananmu", "Astralune", checkout).get();
+client.business().paymentInfo(chatJid, "Info pembayaran", null, checkout).get();
+client.business().orderStatus(chatJid, "Pesanan dikirim", null,
+    "ORD-2026-001", "shipped", "Resi 123").get();
+```
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
+<a id="interactive-polls-events"></a>
+### 34. Interactive Templates, Poll V6, Quiz, Image Polls & Events
+
+The `<biz>` stanza node follows current WhatsApp Web: payment checkout
+flows carry `native_flow_name` on the biz node itself
+(`review_and_pay` -> `order_details`, `payment_info` -> `payment_info`),
+lists carry `<list type="single_select|product_list" v="2"/>`, and every
+other native-flow message carries
+`<interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive>`.
+Hosting attributes and `<quality_control>` are not sent.
+
+Polls pick their slot like WhatsApp Web: plain polls ride
+`pollCreationMessageV3`, quizzes `pollCreationMessageV5`, and polls with
+an end time, hidden voter names, or add-option
+`pollCreationMessageV6`. Image polls are V3 creations with
+`pollContentType=IMAGE`, per-option wire hashes, and one associated
+`pollCreationOptionImageMessage` child per option. Calendar events carry
+a message secret so encrypted RSVPs decrypt into `decoded.addon()`.
+
+```java
+import id.jawa.feature.interactive.InteractiveMessages;
+import java.util.List;
+
+// Hydrated template with quick-reply / URL / call buttons.
+client.messages().sendTemplate(chatJid, "Promo", "Diskon hari ini",
+    "Astralune", "promo-1", List.of(
+        InteractiveMessages.TemplateButton.quickReply("Mau", "mau"),
+        InteractiveMessages.TemplateButton.url("Situs", "https://astralune.cv"),
+        InteractiveMessages.TemplateButton.call("Telepon", "6281234567890"))).get();
+
+// Catalog native-flow button inside a CTA message.
+client.messages().sendCtaButtons(chatJid, "Lihat katalog kami", null, List.of(
+    InteractiveMessages.catalogButton("Katalog", "6281234567890@s.whatsapp.net"))).get();
+
+// Extended poll (V6): closes in a day, hidden voters, add-option allowed.
+client.messages().sendAdvancedPoll(groupJid, "Makan apa?",
+    List.of("Pizza", "Sushi"), 1,
+    new InteractiveMessages.PollOptions(
+        System.currentTimeMillis() + 86_400_000L, true, true)).get();
+
+// Quiz with a correct answer.
+client.messages().sendQuiz(groupJid, "2+2?", List.of("3", "4"), "4").get();
+
+// Image poll: one uploaded image per option.
+client.messages().sendImagePoll(groupJid, "Cover favorit?", List.of(
+    new JaWaClient.ImagePollOptionInput("A", imageA, "image/jpeg"),
+    new JaWaClient.ImagePollOptionInput("B", imageB, "image/jpeg")), 1).get();
+
+// Calendar event and encrypted RSVP.
+String eventId = client.messages().sendEvent(groupJid,
+    new InteractiveMessages.EventDetails("Meetup", "Bawa camilan",
+        1_800_000_000L)).get();
+client.messages().sendEventRsvp(groupJid, eventId, organizerJid,
+    InteractiveMessages.Rsvp.GOING, 1).get();
+```
+
+
+<a id="advanced-media"></a>
+### 35. Albums, HD Media, Sticker Packs & Media Retry
+
+```java
+import id.jawa.feature.media.MediaMessages;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+// Album: parent counts first, then associated image/video children.
+List<String> albumIds = client.media().sendAlbum(groupJid, List.of(
+    MediaMessages.AlbumItem.image(Files.readAllBytes(Path.of("a.jpg")), "image/jpeg", null),
+    MediaMessages.AlbumItem.image(Files.readAllBytes(Path.of("b.jpg")), "image/jpeg", null))).get();
+
+// HD dual upload: standard copy first, HD associated child second.
+List<String> hdIds = client.media().sendImageHd(chatJid,
+    Files.readAllBytes(Path.of("standard.jpg")),
+    Files.readAllBytes(Path.of("hd.jpg")), "image/jpeg", "HD").get();
+
+// Sticker pack: 1-60 WebP stickers, PNG cover/tray icon, max 180 emojis total.
+String packId = client.media().sendStickerPack(chatJid,
+    new MediaMessages.StickerPack(null, "Astralune", "Nathan", null,
+        Files.readAllBytes(Path.of("cover.png")),
+        List.of(new MediaMessages.StickerPackItem(
+            Files.readAllBytes(Path.of("sticker.webp")), List.of("🔥"))),
+        null)).get();
+
+// Sticker with sound: Ogg Opus or MP4/M4A, max 1,000,000 bytes / 30 seconds.
+// Not accepted by newsletters, Status, or bot chats.
+String stickerId = client.media().sendStickerWithSound(chatJid,
+    Files.readAllBytes(Path.of("sticker.webp")), false,
+    Files.readAllBytes(Path.of("sound.ogg")), "audio/ogg; codecs=opus", 3).get();
+
+// Expired CDN media: on HTTP 404/410 JaWa requests a re-upload from the
+// primary phone, waits for the mediaretry notification, then downloads again.
+byte[] media = client.media().downloadMediaWithRetry(decoded).get();
+```
+
+Channel posts carry the current combined `<meta>` attributes, including
+`message_association_type` for associated media. Newsletter history now also
+exposes edit state, sender flag, forwards/responses counts, poll votes, raw
+meta attributes, and admin-profile metadata on `NewsletterMessage`.
+
 
 [↑ Back to Feature Directory](#feature-directory)
 

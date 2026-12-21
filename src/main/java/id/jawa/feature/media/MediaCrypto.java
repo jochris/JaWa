@@ -15,9 +15,12 @@ public final class MediaCrypto {
 
     public enum MediaType {
         IMAGE("WhatsApp Image Keys"),
+        STICKER("WhatsApp Image Keys"),
         VIDEO("WhatsApp Video Keys"),
         AUDIO("WhatsApp Audio Keys"),
         DOCUMENT("WhatsApp Document Keys"),
+        STICKER_PACK("WhatsApp Sticker Pack Keys"),
+        STICKER_PACK_THUMBNAIL("WhatsApp Sticker Pack Thumbnail Keys"),
         HISTORY("WhatsApp History Keys");
 
         private final byte[] info;

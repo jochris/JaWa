@@ -272,6 +272,14 @@ public final class GroupSender {
         if (msg.hasDocumentWithCaptionMessage()) {
             return getMediaTypeFromMessage(msg.getDocumentWithCaptionMessage().getMessage());
         }
+        if (msg.hasAssociatedChildMessage()) {
+            return getMediaTypeFromMessage(msg.getAssociatedChildMessage().getMessage());
+        }
+        if (msg.hasAudioStickerMessage()) return "sticker";
+        if (msg.hasAudioStickerPackMessage()) return "sticker_pack";
+        if (msg.hasAlbumMessage()) return "collection";
+        if (msg.hasStickerPackMessage()) return "sticker_pack";
+        if (msg.hasPtvMessage()) return "ptv";
         if (msg.hasImageMessage()) return "image";
         if (msg.hasVideoMessage()) {
             return msg.getVideoMessage().getGifPlayback() ? "gif" : "video";

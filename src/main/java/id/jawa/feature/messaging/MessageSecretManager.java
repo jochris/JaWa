@@ -449,6 +449,11 @@ public final class MessageSecretManager {
         if (message.hasPollCreationMessageV2()) return message.getPollCreationMessageV2();
         if (message.hasPollCreationMessageV3()) return message.getPollCreationMessageV3();
         if (message.hasPollCreationMessageV5()) return message.getPollCreationMessageV5();
+        if (message.hasPollCreationMessageV6()) return message.getPollCreationMessageV6();
+        if (message.hasPollCreationMessageV4()
+                && message.getPollCreationMessageV4().hasMessage()) {
+            return pollOf(message.getPollCreationMessageV4().getMessage());
+        }
         return null;
     }
 

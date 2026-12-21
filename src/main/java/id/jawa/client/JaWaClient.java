@@ -58,15 +58,18 @@ import id.jawa.feature.appstate.PatchName;
 import id.jawa.feature.bot.BotMessages;
 import id.jawa.feature.business.AutomatedMessages;
 import id.jawa.feature.business.BusinessStanzas;
+import id.jawa.feature.interactive.InteractiveMessages;
 import id.jawa.feature.business.CatalogMex;
 import id.jawa.feature.bot.ReportingToken;
 import id.jawa.feature.bot.RichMessage;
 import id.jawa.feature.identity.IdentityManager;
 import id.jawa.feature.history.HistorySyncManager;
 import id.jawa.feature.identity.PrivacyTokenStanzas;
+import id.jawa.feature.payment.PaymentMessages;
 import id.jawa.feature.media.MediaConn;
 import id.jawa.feature.media.MediaCrypto;
 import id.jawa.feature.media.MediaDownloader;
+import id.jawa.feature.media.MediaMessages;
 import id.jawa.feature.media.MediaUploader;
 import id.jawa.feature.messaging.GroupAction;
 import id.jawa.feature.messaging.GroupListQuery;
@@ -263,6 +266,9 @@ public final class JaWaClient implements AutoCloseable {
          */
         default void onReceipt(Receipt receipt) {}
 
+        /** Called when a media re-upload notification arrives. */
+        default void onMediaRetry(Wa.MediaRetryNotification notification) {}
+
         /**
          * Called when a message arrives as an unavailable placeholder with
          * no ciphertext. Recoverable placeholders are requested from the
@@ -393,6 +399,10 @@ public final class JaWaClient implements AutoCloseable {
     private boolean sendReportingTokens = true;
     private final BotMessages.ChunkAssembler botChunkAssembler =
         new BotMessages.ChunkAssembler();
+    private final ConcurrentMap<String, CompletableFuture<Wa.MediaRetryNotification>>
+        pendingMediaRetries = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, byte[]> pendingMediaRetryKeys =
+        new ConcurrentHashMap<>();
     private int maxIncomingRetryRequests = 10;
     private long placeholderResendMaxAgeDays = 14;
     private long placeholderResendDelaySeconds = 5;
@@ -1662,6 +1672,99 @@ public final class JaWaClient implements AutoCloseable {
         return sendMessage(chatJid, RichMessage.buildUnified(json, fallback));
     }
 
+    /**
+     * Sends a payment request. {@code amount1000} is in thousandths of
+     * the currency unit; the payer pays this account unless
+     * {@code requestFrom} names another JID (null means own JID).
+     */
+    public CompletableFuture<String> sendRequestPayment(
+            String chatJid, String currencyCodeIso4217, long amount1000,
+            String requestFrom, String note, long expiryTimestampSec) {
+        String from = requestFrom != null && !requestFrom.isBlank()
+            ? requestFrom : ownJidFor(chatJid);
+        return sendMessage(chatJid, PaymentMessages.requestPayment(
+            currencyCodeIso4217, amount1000, from, note, expiryTimestampSec));
+    }
+
+    /** Sends a payment message, optionally answering a payment request. */
+    public CompletableFuture<String> sendPayment(
+            String chatJid, String note, Wa.MessageKey requestMessageKey) {
+        return sendMessage(chatJid,
+            PaymentMessages.sendPayment(note, requestMessageKey, null, null));
+    }
+
+    /** Declines a received payment request. */
+    public CompletableFuture<String> declinePaymentRequest(
+            String chatJid, Wa.MessageKey requestKey) {
+        return sendMessage(chatJid,
+            PaymentMessages.declinePaymentRequest(requestKey));
+    }
+
+    /** Cancels a payment request this account sent earlier. */
+    public CompletableFuture<String> cancelPaymentRequest(
+            String chatJid, Wa.MessageKey requestKey) {
+        return sendMessage(chatJid,
+            PaymentMessages.cancelPaymentRequest(requestKey));
+    }
+
+    /** Sends a payment-service invite. */
+    public CompletableFuture<String> sendPaymentInvite(
+            String chatJid,
+            Wa.Message.PaymentInviteMessage.ServiceType serviceType,
+            long expiryTimestampSec) {
+        return sendMessage(chatJid,
+            PaymentMessages.paymentInvite(serviceType, expiryTimestampSec));
+    }
+
+    /** Sends an invoice message with its opaque token. */
+    public CompletableFuture<String> sendInvoice(
+            String chatJid, String note, String token) {
+        return sendMessage(chatJid, PaymentMessages.invoice(note, token));
+    }
+
+    /**
+     * Sends a catalog order summary card. Totals are in thousandths of
+     * the currency unit.
+     */
+    public CompletableFuture<String> sendOrder(
+            String chatJid, String orderId, int itemCount,
+            Wa.Message.OrderMessage.OrderStatus status, String message,
+            String orderTitle, String sellerJid, String token,
+            long totalAmount1000, String totalCurrencyCode) {
+        return sendMessage(chatJid, PaymentMessages.order(orderId, itemCount,
+            status, message, orderTitle, sellerJid, token, totalAmount1000,
+            totalCurrencyCode, null));
+    }
+
+    /**
+     * Sends a Business review-and-pay checkout: an interactive
+     * {@code order_details} native flow with the itemised order.
+     * Rendering and money movement depend on the recipient market and
+     * the business payment configuration named in the checkout.
+     */
+    public CompletableFuture<String> sendReviewAndPay(
+            String chatJid, String body, String footer,
+            PaymentMessages.Checkout checkout) {
+        return sendMessage(chatJid,
+            PaymentMessages.reviewAndPay(body, footer, checkout));
+    }
+
+    /** Sends a payment-info native flow carrying the order payload. */
+    public CompletableFuture<String> sendPaymentInfo(
+            String chatJid, String body, String footer,
+            PaymentMessages.Checkout checkout) {
+        return sendMessage(chatJid,
+            PaymentMessages.paymentInfo(body, footer, checkout));
+    }
+
+    /** Sends an order-status follow-up reusing the checkout reference id. */
+    public CompletableFuture<String> sendOrderStatus(
+            String chatJid, String body, String footer, String referenceId,
+            String status, String description) {
+        return sendMessage(chatJid, PaymentMessages.orderStatus(
+            body, footer, referenceId, status, description));
+    }
+
     /** Edits a message with arbitrary new content, including rich. */
     public CompletableFuture<String> sendEdit(
             String chatJid, String targetMsgId, Wa.Message newContent) {
@@ -1762,6 +1865,126 @@ public final class JaWaClient implements AutoCloseable {
             : sendDmMessage(chatJid, msg);
     }
 
+
+    /** Extended poll: end time / hidden voters / add-option ride V6. */
+    public CompletableFuture<String> sendAdvancedPoll(
+            String chatJid, String name, List<String> options,
+            int selectableCount, InteractiveMessages.PollOptions pollOptions) {
+        return sendMessage(chatJid, InteractiveMessages.pollMessage(
+            name, options, selectableCount, pollOptions));
+    }
+
+    /** Quiz poll with a correct answer (V5, single selectable). */
+    public CompletableFuture<String> sendQuiz(
+            String chatJid, String name, List<String> options,
+            String correctAnswer) {
+        return sendMessage(chatJid,
+            InteractiveMessages.quizMessage(name, options, correctAnswer));
+    }
+
+    public record ImagePollOptionInput(String name, byte[] imageBytes,
+                                       String mimetype) {}
+
+    /**
+     * Image poll: uploads each option image, sends the V3 image poll, then
+     * sends one associated option-image child per option.
+     */
+    public CompletableFuture<String> sendImagePoll(
+            String chatJid, String name, List<ImagePollOptionInput> options,
+            int selectableCount) {
+        List<CompletableFuture<InteractiveMessages.ImagePollOption>> futures =
+            new ArrayList<>();
+        for (ImagePollOptionInput in : options) {
+            futures.add(encryptAndUpload(in.imageBytes(),
+                    MediaCrypto.MediaType.IMAGE)
+                .thenApply(u -> new InteractiveMessages.ImagePollOption(
+                    in.name(), MessageEncoder.imageMessage(
+                        u.upload().url(), u.upload().directPath(), u.mediaKey(),
+                        u.enc().fileSha256(), u.enc().fileEncSha256(),
+                        in.imageBytes().length,
+                        in.mimetype() == null ? "image/jpeg" : in.mimetype(),
+                        null).getImageMessage())));
+        }
+        return CompletableFuture.allOf(
+                futures.toArray(new CompletableFuture<?>[0]))
+            .thenCompose(v -> {
+                List<InteractiveMessages.ImagePollOption> built =
+                    futures.stream().map(CompletableFuture::join).toList();
+                return sendMessage(chatJid, InteractiveMessages.imagePollMessage(
+                        name, built, selectableCount))
+                    .thenCompose(pollMsgId -> {
+                        String own = ownJidFor(chatJid);
+                        CompletableFuture<String> chain =
+                            CompletableFuture.completedFuture(pollMsgId);
+                        for (int i = 0; i < built.size(); i++) {
+                            final int index = i;
+                            chain = chain.thenCompose(id -> sendMessage(chatJid,
+                                InteractiveMessages.imagePollOptionMessage(
+                                    chatJid, own, pollMsgId, true, index,
+                                    built.get(index).image()))
+                                .thenApply(childId -> pollMsgId));
+                        }
+                        return chain;
+                    });
+            });
+    }
+
+    /** Adds one option to an existing poll that allows additions. */
+    public CompletableFuture<String> addPollOption(
+            String chatJid, String pollMsgId, String pollSenderJid,
+            String optionName) {
+        return sendMessage(chatJid, InteractiveMessages.pollAddOptionMessage(
+            chatJid, pollSenderJid, pollMsgId, isOwnSender(pollSenderJid),
+            optionName));
+    }
+
+    /** Hydrated template message with quick-reply / URL / call buttons. */
+    public CompletableFuture<String> sendTemplate(
+            String chatJid, String title, String body, String footer,
+            String templateId,
+            List<InteractiveMessages.TemplateButton> buttons) {
+        return sendMessage(chatJid, InteractiveMessages.templateMessage(
+            title, body, footer, templateId, buttons));
+    }
+
+    /** Calendar event; RSVPs decrypt via the stored message secret. */
+    public CompletableFuture<String> sendEvent(
+            String chatJid, InteractiveMessages.EventDetails event) {
+        return sendMessage(chatJid, InteractiveMessages.eventMessage(event));
+    }
+
+    /** Encrypted RSVP to an event whose secret is stored. */
+    public CompletableFuture<String> sendEventRsvp(
+            String chatJid, String eventMsgId, String eventSenderJid,
+            InteractiveMessages.Rsvp rsvp, int extraGuests) {
+        Optional<MessageSecretRecord> record =
+            messageSecrets.find(chatJid, eventSenderJid, eventMsgId);
+        if (record.isEmpty()) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                "message secret not found for event " + eventMsgId));
+        }
+        String modifier = ownJidFor(record.get().senderJid());
+        if (modifier == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalStateException("not paired: own JID unknown"));
+        }
+        MessageSecretCrypto.Encrypted enc = MessageSecretCrypto.encrypt(
+            MessageSecretCrypto.UseCase.EVENT_RESPONSE, record.get().secret(),
+            eventMsgId, record.get().senderJid(), modifier,
+            InteractiveMessages.eventResponse(rsvp, extraGuests)
+                .toByteArray());
+        Wa.Message msg = Wa.Message.newBuilder()
+            .setEncEventResponseMessage(
+                Wa.Message.EncEventResponseMessage.newBuilder()
+                    .setEventCreationMessageKey(MessageEncoder.messageKey(
+                        chatJid, record.get().senderJid(), eventMsgId,
+                        isOwnSender(record.get().senderJid())))
+                    .setEncPayload(ByteString.copyFrom(enc.encPayload()))
+                    .setEncIv(ByteString.copyFrom(enc.encIv()))
+                    .build())
+            .build();
+        return sendMessage(chatJid, msg);
+    }
 
     /**
      * Votes on a poll whose creation secret is stored. Selected options are
@@ -2867,10 +3090,25 @@ public final class JaWaClient implements AutoCloseable {
                 return CompletableFuture.failedFuture(e);
             }
             Wa.Message msg = switch (mediaKind) {
-                case "image" -> MessageEncoder.imageMessage(up.url(), up.directPath(),
-                    null, up.fileSha256(), null, bytes.length, mimetype, caption);
-                case "video", "gif", "ptv" -> MessageEncoder.videoMessage(up.url(), up.directPath(),
-                    null, up.fileSha256(), null, bytes.length, mimetype, caption, 0, 0, 0);
+                case "image" -> {
+                    Wa.Message base = MessageEncoder.imageMessage(up.url(), up.directPath(),
+                        null, up.fileSha256(), null, bytes.length, mimetype, caption);
+                    var image = base.getImageMessage().toBuilder();
+                    if (up.thumbnailDirectPath() != null) {
+                        image.setThumbnailDirectPath(up.thumbnailDirectPath());
+                    }
+                    yield Wa.Message.newBuilder().setImageMessage(image).build();
+                }
+                case "video", "gif", "ptv" -> {
+                    Wa.Message base = MessageEncoder.videoMessage(up.url(), up.directPath(),
+                        null, up.fileSha256(), null, bytes.length, mimetype, caption, 0, 0, 0);
+                    var video = base.getVideoMessage().toBuilder();
+                    if (up.metadataUrl() != null) video.setMetadataUrl(up.metadataUrl());
+                    if (up.thumbnailDirectPath() != null) {
+                        video.setThumbnailDirectPath(up.thumbnailDirectPath());
+                    }
+                    yield Wa.Message.newBuilder().setVideoMessage(video).build();
+                }
                 case "audio", "ptt" -> MessageEncoder.audioMessage(up.url(), up.directPath(),
                     null, up.fileSha256(), null, bytes.length, mimetype, 0, "ptt".equals(mediaKind));
                 case "document" -> MessageEncoder.documentMessage(up.url(), up.directPath(),
@@ -3104,7 +3342,13 @@ public final class JaWaClient implements AutoCloseable {
     private CompletableFuture<MediaUpload> encryptAndUpload(
             byte[] bytes,
             MediaCrypto.MediaType type) {
-        byte[] mediaKey = Bytes.random(32);
+        return encryptAndUpload(bytes, type, Bytes.random(32));
+    }
+
+    private CompletableFuture<MediaUpload> encryptAndUpload(
+            byte[] bytes,
+            MediaCrypto.MediaType type,
+            byte[] mediaKey) {
         MediaCrypto.EncryptedMedia enc =
             MediaCrypto.encrypt(bytes, mediaKey, type);
         return refreshMediaConn().thenCompose(mc -> {
@@ -3247,7 +3491,7 @@ public final class JaWaClient implements AutoCloseable {
         if (chatJid.endsWith("@newsletter")) {
             return sendNewsletterMedia(chatJid, webpBytes, "sticker", "image/webp", null);
         }
-        return encryptAndUpload(webpBytes, MediaCrypto.MediaType.IMAGE)
+        return encryptAndUpload(webpBytes, MediaCrypto.MediaType.STICKER)
             .thenCompose(u -> sendBuiltMessage(chatJid,
                 MessageEncoder.stickerMessage(
                     u.upload().url(), u.upload().directPath(),
@@ -3258,6 +3502,255 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String> sendSticker(String chatJid, byte[] webpBytes) {
         return sendSticker(chatJid, webpBytes, false);
+    }
+
+    private String ownBareJid() {
+        if (creds == null || creds.meJid == null) return null;
+        Jid jid = Jid.parse(creds.meJid);
+        return jid == null ? creds.meJid : jid.user() + "@" + jid.server();
+    }
+
+    private CompletableFuture<Wa.Message> uploadImageMessage(
+            byte[] bytes, String mimetype, String caption) {
+        return encryptAndUpload(bytes, MediaCrypto.MediaType.IMAGE)
+            .thenApply(u -> MessageEncoder.imageMessage(
+                u.upload().url(), u.upload().directPath(), u.mediaKey(),
+                u.enc().fileSha256(), u.enc().fileEncSha256(),
+                bytes.length, mimetype, caption));
+    }
+
+    private CompletableFuture<Wa.Message> uploadVideoMessage(
+            byte[] bytes, String mimetype, String caption,
+            int seconds, int width, int height) {
+        return encryptAndUpload(bytes, MediaCrypto.MediaType.VIDEO)
+            .thenApply(u -> MessageEncoder.videoMessage(
+                u.upload().url(), u.upload().directPath(), u.mediaKey(),
+                u.enc().fileSha256(), u.enc().fileEncSha256(),
+                bytes.length, mimetype, caption, seconds, width, height));
+    }
+
+    /** Sends an album header followed by associated image/video children. */
+    public CompletableFuture<List<String>> sendAlbum(
+            String chatJid, List<MediaMessages.AlbumItem> items) {
+        if (items == null || items.size() < 2) {
+            return CompletableFuture.failedFuture(
+                new IllegalArgumentException("album requires at least two items"));
+        }
+        int images = (int) items.stream().filter(i -> !i.video()).count();
+        int videos = items.size() - images;
+        return sendBuiltMessage(chatJid, MediaMessages.album(images, videos))
+            .thenCompose(parentId -> {
+                CompletableFuture<List<String>> chain =
+                    CompletableFuture.completedFuture(new ArrayList<>(List.of(parentId)));
+                for (int i = 0; i < items.size(); i++) {
+                    int index = i;
+                    MediaMessages.AlbumItem item = items.get(i);
+                    chain = chain.thenCompose(ids -> {
+                        CompletableFuture<Wa.Message> uploaded = item.video()
+                            ? uploadVideoMessage(item.bytes(), item.mimetype(),
+                                item.caption(), item.seconds(), item.width(), item.height())
+                            : uploadImageMessage(item.bytes(), item.mimetype(), item.caption());
+                        return uploaded.thenCompose(child -> sendBuiltMessage(chatJid,
+                            MediaMessages.associatedChild(child, chatJid, parentId,
+                                ownBareJid(), true,
+                                Wa.MessageAssociation.AssociationType.MEDIA_ALBUM, index)))
+                            .thenApply(id -> { ids.add(id); return ids; });
+                    });
+                }
+                return chain;
+            });
+    }
+
+    /** Sends standard image first, then its HD dual-upload child. */
+    public CompletableFuture<List<String>> sendImageHd(
+            String chatJid, byte[] standardBytes, byte[] hdBytes,
+            String mimetype, String caption) {
+        return sendImage(chatJid, standardBytes, mimetype, caption)
+            .thenCompose(parentId -> uploadImageMessage(hdBytes, mimetype, caption)
+                .thenCompose(child -> sendBuiltMessage(chatJid,
+                    MediaMessages.associatedChild(child, chatJid, parentId,
+                        ownBareJid(), true,
+                        Wa.MessageAssociation.AssociationType.HD_IMAGE_DUAL_UPLOAD, 0)))
+                .thenApply(childId -> List.of(parentId, childId)));
+    }
+
+    /** Sends standard video first, then its HD dual-upload child. */
+    public CompletableFuture<List<String>> sendVideoHd(
+            String chatJid, byte[] standardBytes, byte[] hdBytes,
+            String mimetype, String caption, int seconds, int width, int height) {
+        return sendVideo(chatJid, standardBytes, mimetype, caption, seconds, width, height)
+            .thenCompose(parentId -> uploadVideoMessage(
+                    hdBytes, mimetype, caption, seconds, width, height)
+                .thenCompose(child -> sendBuiltMessage(chatJid,
+                    MediaMessages.associatedChild(child, chatJid, parentId,
+                        ownBareJid(), true,
+                        Wa.MessageAssociation.AssociationType.HD_VIDEO_DUAL_UPLOAD, 0)))
+                .thenApply(childId -> List.of(parentId, childId)));
+    }
+
+    /** Sends a sticker with an embedded Ogg Opus or MP4/M4A sound clip. */
+    public CompletableFuture<String> sendStickerWithSound(
+            String chatJid, byte[] webpBytes, boolean animated,
+            byte[] soundBytes, String soundMimetype, int soundSeconds) {
+        if (chatJid.endsWith("@newsletter") || chatJid.endsWith("@bot")
+                || StatusMessages.STATUS_BROADCAST_JID.equals(chatJid)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException(
+                "sticker sound is not accepted in channels, status, or bots"));
+        }
+        boolean oggOpus = soundBytes != null && soundBytes.length > 35
+            && soundBytes[0] == 'O' && soundBytes[1] == 'g'
+            && soundBytes[2] == 'g' && soundBytes[3] == 'S'
+            && new String(soundBytes, 28, 8, StandardCharsets.US_ASCII)
+                .startsWith("OpusHead");
+        boolean mp4 = soundBytes != null && soundBytes.length > 8
+            && soundBytes[4] == 'f' && soundBytes[5] == 't'
+            && soundBytes[6] == 'y' && soundBytes[7] == 'p';
+        if (soundBytes == null || soundBytes.length == 0
+                || soundBytes.length > 1_000_000 || soundSeconds > 30
+                || (!oggOpus && !mp4)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException(
+                "sticker sound must be at most 1 MB and 30 seconds"));
+        }
+        return encryptAndUpload(webpBytes, MediaCrypto.MediaType.STICKER)
+            .thenCompose(stickerUpload -> encryptAndUpload(
+                    soundBytes, MediaCrypto.MediaType.AUDIO)
+                .thenCompose(soundUpload -> {
+                    Wa.Message sticker = MessageEncoder.stickerMessage(
+                        stickerUpload.upload().url(), stickerUpload.upload().directPath(),
+                        stickerUpload.mediaKey(), stickerUpload.enc().fileSha256(),
+                        stickerUpload.enc().fileEncSha256(), webpBytes.length, animated);
+                    Wa.Message audio = MessageEncoder.audioMessage(
+                        soundUpload.upload().url(), soundUpload.upload().directPath(),
+                        soundUpload.mediaKey(), soundUpload.enc().fileSha256(),
+                        soundUpload.enc().fileEncSha256(), soundBytes.length,
+                        soundMimetype, soundSeconds, false);
+                    return sendBuiltMessage(chatJid,
+                        MediaMessages.stickerWithSound(sticker, audio));
+                }));
+    }
+
+    /** Zips, encrypts, uploads, and sends a complete sticker pack. */
+    public CompletableFuture<String> sendStickerPack(
+            String chatJid, MediaMessages.StickerPack pack) {
+        if (chatJid.endsWith("@newsletter")) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException(
+                "channels do not accept sticker packs"));
+        }
+        byte[] archive;
+        try {
+            archive = MediaMessages.stickerPackArchive(pack);
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        String packId = pack.packId() != null && !pack.packId().isBlank()
+            ? pack.packId() : java.util.UUID.randomUUID().toString();
+        return encryptAndUpload(archive, MediaCrypto.MediaType.STICKER_PACK)
+            .thenCompose(archiveUpload -> encryptAndUpload(
+                    pack.coverPng(), MediaCrypto.MediaType.STICKER_PACK_THUMBNAIL,
+                    archiveUpload.mediaKey())
+                .thenCompose(thumbUpload -> sendBuiltMessage(chatJid,
+                    MediaMessages.stickerPackMessage(pack, packId,
+                        archiveUpload.upload().url(), archiveUpload.upload().directPath(),
+                        archiveUpload.mediaKey(), archiveUpload.enc().fileSha256(),
+                        archiveUpload.enc().fileEncSha256(),
+                        archiveUpload.enc().uploadBytes().length, archive.length,
+                        thumbUpload.upload().directPath(), thumbUpload.enc().fileSha256(),
+                        thumbUpload.enc().fileEncSha256(), 96, 96))));
+    }
+
+    /**
+     * Downloads media and, on CDN 404/410, automatically requests a
+     * re-upload, waits for the encrypted notification, and retries once
+     * with the fresh direct path.
+     */
+    public CompletableFuture<byte[]> downloadMediaWithRetry(
+            MessageReceiver.Decoded target) {
+        return downloadMediaWithRetry(target, java.time.Duration.ofSeconds(30));
+    }
+
+    public CompletableFuture<byte[]> downloadMediaWithRetry(
+            MessageReceiver.Decoded target, java.time.Duration timeout) {
+        MediaDownloader.MediaReference ref =
+            MediaDownloader.referenceOf(target.message());
+        if (ref == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalArgumentException("message has no downloadable media"));
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return MediaDownloader.downloadStrict(ref, null);
+            } catch (MediaDownloader.ExpiredMediaException expired) {
+                return null;
+            } catch (Exception e) {
+                throw new CompletionException(e);
+            }
+        }).thenCompose(bytes -> {
+            if (bytes != null) return CompletableFuture.completedFuture(bytes);
+            CompletableFuture<Wa.MediaRetryNotification> pending =
+                new CompletableFuture<>();
+            pendingMediaRetries.put(target.msgId(), pending);
+            pendingMediaRetryKeys.put(target.msgId(), ref.mediaKey());
+            return sendMediaRetryReceipt(target, ref.mediaKey())
+                .thenCompose(v -> pending.orTimeout(
+                    timeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS))
+                .thenCompose(notification -> {
+                    if (notification.getResult()
+                            != Wa.MediaRetryNotification.ResultType.SUCCESS
+                            || notification.getDirectPath().isBlank()) {
+                        return CompletableFuture.failedFuture(new IllegalStateException(
+                            "media re-upload failed: " + notification.getResult()));
+                    }
+                    return CompletableFuture.supplyAsync(() -> {
+                        try {
+                            return MediaDownloader.downloadStrict(
+                                ref, notification.getDirectPath());
+                        } catch (Exception e) {
+                            throw new CompletionException(e);
+                        }
+                    });
+                })
+                .whenComplete((result, error) -> {
+                    pendingMediaRetries.remove(target.msgId());
+                    pendingMediaRetryKeys.remove(target.msgId());
+                });
+        });
+    }
+
+    private void handleMediaRetryNotification(BinaryNode receipt) {
+        String msgId = receipt.attr("id");
+        BinaryNode error = receipt.child("error");
+        if (msgId != null && error != null) {
+            CompletableFuture<Wa.MediaRetryNotification> pending =
+                pendingMediaRetries.remove(msgId);
+            pendingMediaRetryKeys.remove(msgId);
+            if (pending != null) {
+                pending.completeExceptionally(new IllegalStateException(
+                    "media re-upload unavailable, error " + error.attr("code")));
+            }
+            return;
+        }
+        BinaryNode encrypt = receipt.child("encrypt");
+        if (msgId == null || encrypt == null) return;
+        BinaryNode encP = encrypt.child("enc_p");
+        BinaryNode encIv = encrypt.child("enc_iv");
+        byte[] mediaKey = pendingMediaRetryKeys.get(msgId);
+        if (encP == null || encIv == null || mediaKey == null) return;
+        try {
+            Wa.MediaRetryNotification notification =
+                decryptMediaRetryNotification(
+                    encP.bytesContent(), encIv.bytesContent(), msgId, mediaKey);
+            if (!msgId.equals(notification.getStanzaId())) {
+                throw new IllegalStateException("media retry stanza id mismatch");
+            }
+            CompletableFuture<Wa.MediaRetryNotification> pending =
+                pendingMediaRetries.remove(msgId);
+            pendingMediaRetryKeys.remove(msgId);
+            if (pending != null) pending.complete(notification);
+            try { listener.onMediaRetry(notification); }
+            catch (Throwable t) { LOG.warn("Failed to dispatch onMediaRetry", t); }
+        } catch (Throwable t) {
+            LOG.warn("Failed to decrypt media retry notification {}", msgId, t);
+        }
     }
 
     public CompletableFuture<Void> deleteMedia(
@@ -3830,6 +4323,9 @@ public final class JaWaClient implements AutoCloseable {
                             received.jid(), received.token(), received.timestamp());
                     }
                 }
+                if ("mediaretry".equals(type)) {
+                    handleMediaRetryNotification(node);
+                }
                 if ("passkey_prologue_request".equals(type)) {
                     handlePasskeyPrologueRequest(node);
                 }
@@ -3867,6 +4363,9 @@ public final class JaWaClient implements AutoCloseable {
                     if (parsed != null) listener.onReceipt(parsed);
                 } catch (Throwable t) {
                     LOG.warn("Failed to dispatch onReceipt", t);
+                }
+                if ("server-error".equals(node.attr("type"))) {
+                    handleMediaRetryNotification(node);
                 }
                 if ("retry".equals(node.attr("type")) && autoRetryResend) {
                     BinaryNode receiptNode = node;
@@ -5780,8 +6279,43 @@ public final class JaWaClient implements AutoCloseable {
                         protoMsg = Wa.Message.parseFrom(pt.bytesContent());
                     } catch (Exception ignored) {}
                 }
+                java.util.function.Function<String, Integer> countOf = tag -> {
+                    BinaryNode n = msgNode.child(tag);
+                    if (n == null || n.attr("count") == null) return null;
+                    try { return Integer.parseInt(n.attr("count")); }
+                    catch (Exception e) { return null; }
+                };
+                Map<String, Integer> votes = new HashMap<>();
+                BinaryNode votesNode = msgNode.child("votes");
+                if (votesNode != null) {
+                    for (BinaryNode vote : votesNode.children("vote")) {
+                        try {
+                            votes.put(java.util.HexFormat.of().formatHex(vote.bytesContent()),
+                                Integer.parseInt(vote.attr("count")));
+                        } catch (Exception ignored) {}
+                    }
+                }
+                Map<String, String> meta = new HashMap<>();
+                String adminId = null, adminName = null, adminPicture = null;
+                BinaryNode metaNode = msgNode.child("meta");
+                if (metaNode != null) {
+                    meta.putAll(metaNode.attrs());
+                    BinaryNode admin = metaNode.child("admin_profile");
+                    if (admin != null) {
+                        adminId = admin.attr("id");
+                        BinaryNode name = admin.child("name");
+                        if (name != null) adminName = name.textContent();
+                        BinaryNode picture = admin.child("picture");
+                        if (picture != null) adminPicture = picture.attr("direct_path");
+                    }
+                }
                 list.add(new NewsletterMessage(
-                    serverId, msgId, type, timestamp, viewsCount, reactions, protoMsg
+                    serverId, msgId, type, timestamp, viewsCount, reactions, protoMsg,
+                    msgNode.attr("edit"),
+                    "true".equals(msgNode.attr("is_sender")),
+                    countOf.apply("forwards_count"),
+                    countOf.apply("responses_count"),
+                    votes, meta, adminId, adminName, adminPicture
                 ));
             }
             return list;

@@ -2,6 +2,9 @@ package id.jawa.client;
 
 import id.jawa.feature.media.MediaConn;
 import id.jawa.feature.media.MediaCrypto;
+import id.jawa.feature.media.MediaMessages;
+
+import java.util.List;
 import id.jawa.feature.messaging.MessageReceiver;
 import id.jawa.proto.Wa;
 
@@ -247,6 +250,41 @@ public final class MediaService {
      *
      * @return CompletableFuture resolving to updated MediaConn
      */
+    public CompletableFuture<List<String>> sendAlbum(
+            String chatJid, List<MediaMessages.AlbumItem> items) {
+        return client.sendAlbum(chatJid, items);
+    }
+
+    public CompletableFuture<List<String>> sendImageHd(
+            String chatJid, byte[] standardBytes, byte[] hdBytes,
+            String mimetype, String caption) {
+        return client.sendImageHd(chatJid, standardBytes, hdBytes, mimetype, caption);
+    }
+
+    public CompletableFuture<List<String>> sendVideoHd(
+            String chatJid, byte[] standardBytes, byte[] hdBytes,
+            String mimetype, String caption, int seconds, int width, int height) {
+        return client.sendVideoHd(chatJid, standardBytes, hdBytes, mimetype,
+            caption, seconds, width, height);
+    }
+
+    public CompletableFuture<String> sendStickerWithSound(
+            String chatJid, byte[] webpBytes, boolean animated,
+            byte[] soundBytes, String soundMimetype, int soundSeconds) {
+        return client.sendStickerWithSound(chatJid, webpBytes, animated,
+            soundBytes, soundMimetype, soundSeconds);
+    }
+
+    public CompletableFuture<String> sendStickerPack(
+            String chatJid, MediaMessages.StickerPack pack) {
+        return client.sendStickerPack(chatJid, pack);
+    }
+
+    public CompletableFuture<byte[]> downloadMediaWithRetry(
+            MessageReceiver.Decoded target) {
+        return client.downloadMediaWithRetry(target);
+    }
+
     public CompletableFuture<MediaConn> refreshMediaConn() {
         return client.refreshMediaConn();
     }

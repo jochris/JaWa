@@ -30,9 +30,12 @@ public final class MediaUploader {
 
     private static final Map<MediaCrypto.MediaType, String> MMS_TYPE = Map.of(
         MediaCrypto.MediaType.IMAGE,    "image",
+        MediaCrypto.MediaType.STICKER,  "sticker",
         MediaCrypto.MediaType.VIDEO,    "video",
         MediaCrypto.MediaType.AUDIO,    "audio",
         MediaCrypto.MediaType.DOCUMENT, "document",
+        MediaCrypto.MediaType.STICKER_PACK, "sticker-pack",
+        MediaCrypto.MediaType.STICKER_PACK_THUMBNAIL, "thumbnail-sticker-pack",
         MediaCrypto.MediaType.HISTORY,  "md-msg-hist"
     );
 

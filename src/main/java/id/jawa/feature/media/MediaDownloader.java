@@ -27,10 +27,66 @@ public final class MediaDownloader {
 
     private MediaDownloader() {}
 
-    public static byte[] download(Wa.Message msg) {
-        if (msg == null) return null;
+    public static final class ExpiredMediaException extends IOException {
+        private final int statusCode;
+        public ExpiredMediaException(int statusCode, String url) {
+            super("media expired: HTTP " + statusCode + " " + url);
+            this.statusCode = statusCode;
+        }
+        public int statusCode() { return statusCode; }
+    }
+
+    public record MediaReference(String url, String directPath, byte[] mediaKey,
+                                 byte[] fileEncSha256, MediaCrypto.MediaType type) {}
+
+    public static MediaReference referenceOf(Wa.Message msg) {
+        Wa.Message inner = unwrap(msg);
+        if (inner == null) return null;
+        if (inner.hasImageMessage()) {
+            var m = inner.getImageMessage();
+            return new MediaReference(m.getUrl(), m.getDirectPath(),
+                m.getMediaKey().toByteArray(), m.getFileEncSha256().toByteArray(),
+                MediaCrypto.MediaType.IMAGE);
+        }
+        if (inner.hasVideoMessage() || inner.hasPtvMessage()) {
+            var m = inner.hasVideoMessage() ? inner.getVideoMessage() : inner.getPtvMessage();
+            return new MediaReference(m.getUrl(), m.getDirectPath(),
+                m.getMediaKey().toByteArray(), m.getFileEncSha256().toByteArray(),
+                MediaCrypto.MediaType.VIDEO);
+        }
+        if (inner.hasAudioMessage()) {
+            var m = inner.getAudioMessage();
+            return new MediaReference(m.getUrl(), m.getDirectPath(),
+                m.getMediaKey().toByteArray(), m.getFileEncSha256().toByteArray(),
+                MediaCrypto.MediaType.AUDIO);
+        }
+        if (inner.hasDocumentMessage()) {
+            var m = inner.getDocumentMessage();
+            return new MediaReference(m.getUrl(), m.getDirectPath(),
+                m.getMediaKey().toByteArray(), m.getFileEncSha256().toByteArray(),
+                MediaCrypto.MediaType.DOCUMENT);
+        }
+        if (inner.hasStickerMessage()) {
+            var m = inner.getStickerMessage();
+            return new MediaReference(m.getUrl(), m.getDirectPath(),
+                m.getMediaKey().toByteArray(), m.getFileEncSha256().toByteArray(),
+                MediaCrypto.MediaType.IMAGE);
+        }
+        if (inner.hasStickerPackMessage()) {
+            var m = inner.getStickerPackMessage();
+            return new MediaReference("", m.getDirectPath(),
+                m.getMediaKey().toByteArray(), m.getFileEncSha256().toByteArray(),
+                MediaCrypto.MediaType.STICKER_PACK);
+        }
+        return null;
+    }
+
+    public static Wa.Message unwrap(Wa.Message msg) {
         while (msg != null) {
-            if (msg.hasEphemeralMessage() && msg.getEphemeralMessage().hasMessage()) {
+            Wa.Message associated = MediaMessages.unwrapAssociated(msg);
+            if (associated != msg) {
+                msg = associated;
+            } else if (msg.hasEphemeralMessage() && msg.getEphemeralMessage().hasMessage()) {
                 msg = msg.getEphemeralMessage().getMessage();
             } else if (msg.hasViewOnceMessage() && msg.getViewOnceMessage().hasMessage()) {
                 msg = msg.getViewOnceMessage().getMessage();
@@ -44,35 +100,31 @@ public final class MediaDownloader {
                 break;
             }
         }
-        if (msg == null) return null;
+        return msg;
+    }
 
-        if (msg.hasImageMessage()) {
-            var img = msg.getImageMessage();
-            String url = resolveUrl(img.getUrl(), img.getDirectPath());
-            return fetchAndDecrypt(url, img.getMediaKey().toByteArray(), MediaCrypto.MediaType.IMAGE);
-        }
-        if (msg.hasVideoMessage()) {
-            var vid = msg.getVideoMessage();
-            String url = resolveUrl(vid.getUrl(), vid.getDirectPath());
-            return fetchAndDecrypt(url, vid.getMediaKey().toByteArray(), MediaCrypto.MediaType.VIDEO);
-        }
-        if (msg.hasAudioMessage()) {
-            var aud = msg.getAudioMessage();
-            String url = resolveUrl(aud.getUrl(), aud.getDirectPath());
-            return fetchAndDecrypt(url, aud.getMediaKey().toByteArray(), MediaCrypto.MediaType.AUDIO);
-        }
-        if (msg.hasDocumentMessage()) {
-            var doc = msg.getDocumentMessage();
-            String url = resolveUrl(doc.getUrl(), doc.getDirectPath());
-            return fetchAndDecrypt(url, doc.getMediaKey().toByteArray(), MediaCrypto.MediaType.DOCUMENT);
-        }
-        if (msg.hasStickerMessage()) {
-            var stk = msg.getStickerMessage();
-            String url = resolveUrl(stk.getUrl(), stk.getDirectPath());
-            return fetchAndDecrypt(url, stk.getMediaKey().toByteArray(), MediaCrypto.MediaType.IMAGE);
-        }
+    public static byte[] download(Wa.Message msg) {
+        MediaReference ref = referenceOf(msg);
+        if (ref == null) return null;
+        String url = resolveUrl(ref.url(), ref.directPath());
+        return fetchAndDecrypt(url, ref.mediaKey(), ref.type());
+    }
 
-        return null;
+    public static byte[] downloadStrict(Wa.Message msg)
+            throws IOException, InterruptedException {
+        MediaReference ref = referenceOf(msg);
+        if (ref == null) return null;
+        return downloadStrict(ref, null);
+    }
+
+    public static byte[] downloadStrict(MediaReference ref, String directPathOverride)
+            throws IOException, InterruptedException {
+        String directPath = directPathOverride != null && !directPathOverride.isBlank()
+            ? directPathOverride : ref.directPath();
+        String url = directPathOverride != null && !directPathOverride.isBlank()
+            ? resolveUrl(null, directPath)
+            : resolveUrl(ref.url(), directPath);
+        return fetchAndDecryptStrict(url, ref.mediaKey(), ref.type());
     }
 
     public static byte[] download(MessageReceiver.Decoded target) {
@@ -89,7 +141,7 @@ public final class MediaDownloader {
     }
 
     public static byte[] downloadByUrl(String url, byte[] mediaKey, byte[] fileEncSha256, MediaCrypto.MediaType type) throws IOException, InterruptedException {
-        return fetchAndDecrypt(url, mediaKey, type);
+        return fetchAndDecryptStrict(url, mediaKey, type);
     }
 
     public static byte[] downloadByDirectPath(MediaConn conn, String directPath, byte[] mediaKey, byte[] fileEncSha256, MediaCrypto.MediaType type) throws IOException, InterruptedException {
@@ -99,34 +151,43 @@ public final class MediaDownloader {
         String path = directPath.startsWith("/") ? directPath : "/" + directPath;
         for (String host : conn.hosts()) {
             String fullUrl = "https://" + host + path;
-            byte[] res = fetchAndDecrypt(fullUrl, mediaKey, type);
-            if (res != null) return res;
+            try {
+                return fetchAndDecryptStrict(fullUrl, mediaKey, type);
+            } catch (ExpiredMediaException e) {
+                if (host.equals(conn.hosts().get(conn.hosts().size() - 1))) throw e;
+            }
         }
         throw new IOException("Failed downloading media from all MediaConn hosts");
     }
 
     public static byte[] fetchAndDecrypt(String url, byte[] mediaKey, MediaCrypto.MediaType type) {
-        if (url == null || url.isBlank() || mediaKey == null || mediaKey.length == 0) {
-            return null;
-        }
         try {
-            HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .timeout(Duration.ofSeconds(30))
-                .GET()
-                .build();
-
-            HttpResponse<byte[]> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofByteArray());
-            if (response.statusCode() != 200) {
-                LOG.warn("Media HTTP download failed with status {}: {}", response.statusCode(), url);
-                return null;
-            }
-
-            byte[] encBytes = response.body();
-            return MediaCrypto.decrypt(encBytes, mediaKey, type);
+            return fetchAndDecryptStrict(url, mediaKey, type);
         } catch (Exception e) {
             LOG.warn("Failed downloading and decrypting media from {}: {}", url, e.toString());
             return null;
         }
+    }
+
+    public static byte[] fetchAndDecryptStrict(String url, byte[] mediaKey,
+                                               MediaCrypto.MediaType type)
+            throws IOException, InterruptedException {
+        if (url == null || url.isBlank() || mediaKey == null || mediaKey.length == 0) {
+            throw new IOException("media url and mediaKey are required");
+        }
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(URI.create(url))
+            .timeout(Duration.ofSeconds(30))
+            .GET()
+            .build();
+        HttpResponse<byte[]> response =
+            HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        if (response.statusCode() == 404 || response.statusCode() == 410) {
+            throw new ExpiredMediaException(response.statusCode(), url);
+        }
+        if (response.statusCode() != 200) {
+            throw new IOException("media HTTP download failed: " + response.statusCode());
+        }
+        return MediaCrypto.decrypt(response.body(), mediaKey, type);
     }
 }

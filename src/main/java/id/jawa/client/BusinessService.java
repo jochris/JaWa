@@ -6,7 +6,9 @@ import id.jawa.domain.model.CatalogCollection;
 import id.jawa.domain.model.CatalogProduct;
 import id.jawa.feature.business.AutomatedMessages;
 import id.jawa.feature.business.BusinessStanzas;
+import id.jawa.feature.payment.PaymentMessages;
 import id.jawa.protocol.codec.BinaryNode;
+import id.jawa.proto.Wa;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -84,6 +86,70 @@ public final class BusinessService {
     public CompletableFuture<BinaryNode> setChatAssignmentOpened(String chatJid,
                                                                  String agentId, boolean opened) {
         return client.setChatAssignmentOpened(chatJid, agentId, opened);
+    }
+
+    /** Sends a payment request; amount is in thousandths of the currency. */
+    public CompletableFuture<String> requestPayment(
+            String chatJid, String currencyCodeIso4217, long amount1000,
+            String requestFrom, String note, long expiryTimestampSec) {
+        return client.sendRequestPayment(chatJid, currencyCodeIso4217,
+            amount1000, requestFrom, note, expiryTimestampSec);
+    }
+
+    /** Sends a payment message, optionally answering a payment request. */
+    public CompletableFuture<String> sendPayment(
+            String chatJid, String note, Wa.MessageKey requestMessageKey) {
+        return client.sendPayment(chatJid, note, requestMessageKey);
+    }
+
+    /** Declines a received payment request. */
+    public CompletableFuture<String> declinePaymentRequest(
+            String chatJid, Wa.MessageKey requestKey) {
+        return client.declinePaymentRequest(chatJid, requestKey);
+    }
+
+    /** Cancels a payment request this account sent earlier. */
+    public CompletableFuture<String> cancelPaymentRequest(
+            String chatJid, Wa.MessageKey requestKey) {
+        return client.cancelPaymentRequest(chatJid, requestKey);
+    }
+
+    /** Sends an invoice message with its opaque token. */
+    public CompletableFuture<String> sendInvoice(
+            String chatJid, String note, String token) {
+        return client.sendInvoice(chatJid, note, token);
+    }
+
+    /** Sends a catalog order summary card; total in thousandths. */
+    public CompletableFuture<String> sendOrder(
+            String chatJid, String orderId, int itemCount,
+            Wa.Message.OrderMessage.OrderStatus status, String message,
+            String orderTitle, String sellerJid, String token,
+            long totalAmount1000, String totalCurrencyCode) {
+        return client.sendOrder(chatJid, orderId, itemCount, status, message,
+            orderTitle, sellerJid, token, totalAmount1000, totalCurrencyCode);
+    }
+
+    /** Sends a review-and-pay checkout (order_details native flow). */
+    public CompletableFuture<String> reviewAndPay(
+            String chatJid, String body, String footer,
+            PaymentMessages.Checkout checkout) {
+        return client.sendReviewAndPay(chatJid, body, footer, checkout);
+    }
+
+    /** Sends a payment-info native flow carrying the order payload. */
+    public CompletableFuture<String> paymentInfo(
+            String chatJid, String body, String footer,
+            PaymentMessages.Checkout checkout) {
+        return client.sendPaymentInfo(chatJid, body, footer, checkout);
+    }
+
+    /** Sends an order-status follow-up for an earlier checkout. */
+    public CompletableFuture<String> orderStatus(
+            String chatJid, String body, String footer, String referenceId,
+            String status, String description) {
+        return client.sendOrderStatus(chatJid, body, footer, referenceId,
+            status, description);
     }
 
     /** Local greeting/away automation state (not synced to the phone). */
