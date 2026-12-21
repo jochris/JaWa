@@ -36,6 +36,9 @@ public final class BizNode {
 
     public static BinaryNode buildIfNeeded(Wa.Message message) {
         if (message == null) return null;
+        if (message.hasViewOnceMessage() && message.getViewOnceMessage().hasMessage()) {
+            message = message.getViewOnceMessage().getMessage();
+        }
         boolean isButtons     = message.hasButtonsMessage();
         boolean isList        = message.hasListMessage();
         boolean isInteractive = message.hasInteractiveMessage();

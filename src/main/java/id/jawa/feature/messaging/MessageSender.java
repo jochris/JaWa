@@ -84,7 +84,7 @@ public final class MessageSender {
                     Map.of("jid", dj),
                     List.of(enc));
                 participants.add(to);
-            } catch (UntrustedIdentityException e) {
+            } catch (UntrustedIdentityException | IllegalArgumentException e) {
                 failedRecipients.add(dj);
                 LOG.warn("Encrypt failed for {}: {}", dj, e.toString());
             }
@@ -201,7 +201,7 @@ public final class MessageSender {
                     Map.of("jid", wireJid),
                     List.of(enc));
                 participants.add(to);
-            } catch (UntrustedIdentityException e) {
+            } catch (UntrustedIdentityException | IllegalArgumentException e) {
                 failedRecipients.add(wireJid);
                 LOG.warn("Encrypt failed for {} (enc={}): {}", wireJid, encJid, e.toString());
             }

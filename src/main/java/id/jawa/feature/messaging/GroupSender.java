@@ -204,6 +204,12 @@ public final class GroupSender {
         if (mediaType != null && !mediaType.isEmpty()) {
             encAttrs.put("mediatype", mediaType);
         }
+        // whatsmeow parity: reactions and poll updates hide decrypt
+        // failures instead of showing a placeholder.
+        if ("reaction".equals(stanzaType(message))
+                || message.hasPollUpdateMessage()) {
+            encAttrs.put("decrypt-fail", "hide");
+        }
         BinaryNode skmsgEnc = new BinaryNode("enc", encAttrs, skmsgCiphertext);
 
         List<BinaryNode> outer = new ArrayList<>();

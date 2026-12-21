@@ -148,7 +148,11 @@ public final class MessageEncoder {
             .setRemoteJid(chatJid)
             .setFromMe(fromMe)
             .setId(msgId);
-        if (chatJid != null && chatJid.endsWith("@g.us")
+        // whatsmeow BuildMessageKey parity: participant is only set for
+        // other people's group messages. Own messages (fromMe) omit it;
+        // clients silently drop e.g. reactions whose key carries the
+        // own participant.
+        if (!fromMe && chatJid != null && chatJid.endsWith("@g.us")
                 && senderJid != null && !senderJid.isBlank()) {
             key.setParticipant(senderJid);
         }
@@ -407,6 +411,43 @@ public final class MessageEncoder {
 
     public record QuickReplyButton(String buttonId, String displayText) {}
 
+    /**
+     * Reply buttons in the form current WhatsApp clients render: a
+     * native-flow {@code interactiveMessage} of {@code quick_reply}
+     * buttons. The legacy {@code buttonsMessage} proto below is dropped
+     * by WhatsApp Web and not rendered by the phone apps, so the client
+     * send path uses this instead.
+     */
+    public static Wa.Message replyButtonsMessage(String body, String footer,
+                                                 List<QuickReplyButton> buttons) {
+        if (buttons == null || buttons.isEmpty() || buttons.size() > 10) {
+            throw new IllegalArgumentException(
+                "reply buttons need 1-10 buttons");
+        }
+        List<CtaButton> flows = new java.util.ArrayList<>();
+        for (QuickReplyButton qb : buttons) {
+            flows.add(CtaButton.quickReply(qb.displayText(), qb.buttonId()));
+        }
+        return interactiveCtaButtons(body, footer, flows);
+    }
+
+    /**
+     * A button list (dropdown) in the form the phone apps render: a
+     * native-flow {@code single_select} button. The legacy
+     * {@code listMessage} proto only renders on WhatsApp Web (and on
+     * phones only from Meta-hosted businesses), and the server rejects
+     * it in groups, so the client send path uses this everywhere.
+     */
+    public static Wa.Message buttonListMessage(String title, String body,
+                                               String footer, String buttonText,
+                                               List<ListSection> sections) {
+        String text = (title == null || title.isBlank() ? "" : "*" + title + "*\n")
+            + (body == null ? "" : body);
+        return interactiveCtaButtons(text, footer,
+            List.of(CtaButton.singleSelect(buttonText, sections)));
+    }
+
+    /** Legacy proto, kept for parsing/raw use; clients no longer render it. */
     public static Wa.Message buttonsMessage(String body, String footer,
                                             List<QuickReplyButton> buttons) {
         Wa.Message.ButtonsMessage.Builder b = Wa.Message.ButtonsMessage.newBuilder()
@@ -609,7 +650,7 @@ public final class MessageEncoder {
             .setRemoteJid(chatJid)
             .setFromMe(fromMe)
             .setId(targetMsgId);
-        if (targetParticipant != null && !targetParticipant.isBlank()) {
+        if (!fromMe && targetParticipant != null && !targetParticipant.isBlank()) {
             key.setParticipant(targetParticipant);
         }
         Wa.Message.ProtocolMessage protocol = Wa.Message.ProtocolMessage.newBuilder()
@@ -629,7 +670,10 @@ public final class MessageEncoder {
             .setRemoteJid(chatJid)
             .setFromMe(fromMe)
             .setId(targetMsgId);
-        if (targetParticipant != null) key.setParticipant(targetParticipant);
+        // Omit participant for own messages (see messageKey).
+        if (!fromMe && targetParticipant != null) {
+            key.setParticipant(targetParticipant);
+        }
 
         Wa.Message.ReactionMessage reaction = Wa.Message.ReactionMessage.newBuilder()
             .setKey(key.build())
@@ -637,6 +681,18 @@ public final class MessageEncoder {
             .setSenderTimestampMs(timestampMs)
             .build();
         return Wa.Message.newBuilder().setReactionMessage(reaction).build();
+    }
+
+    /**
+     * Wraps an interactive/buttons/list message in viewOnceMessage.
+     * WhatsApp clients silently drop unwrapped interactive messages in
+     * direct chats (server still ACKs); Baileys wraps them the same way.
+     */
+    public static Wa.Message viewOnce(Wa.Message inner) {
+        return Wa.Message.newBuilder()
+            .setViewOnceMessage(Wa.Message.FutureProofMessage.newBuilder()
+                .setMessage(inner).build())
+            .build();
     }
 
     public static Wa.Message deviceSent(String destinationJid, Wa.Message inner) {

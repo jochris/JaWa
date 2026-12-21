@@ -2282,7 +2282,7 @@ public final class JaWaClient implements AutoCloseable {
         }
         boolean hasLid = users.stream().anyMatch(j -> j.endsWith("@lid"));
         boolean hasPn = users.stream().anyMatch(j -> j.endsWith("@s.whatsapp.net"));
-        if (hasLid && hasPn) {
+        if (hasPn) {
             List<String> asLid = new ArrayList<>();
             boolean allLid = true;
             for (String user : users) {
@@ -2355,7 +2355,6 @@ public final class JaWaClient implements AutoCloseable {
                         options.mentionJids());
                     if (mentions != null) extras.add(mentions);
                     Map<String, String> attrs = new LinkedHashMap<>();
-                    attrs.put("addressing_mode", lidAddressing ? "lid" : "pn");
                     attrs.putAll(extraAttrs);
                     GroupSender.Result result = GroupSender.buildStanza(
                         protocolStore, senderKeyStore, creds, msgId,
@@ -2793,18 +2792,20 @@ public final class JaWaClient implements AutoCloseable {
                 Jid base = Jid.parse(entry.getKey());
                 if (base == null) continue;
                 boolean isTarget = targetJidObj != null && base.user().equals(targetJidObj.user());
+                Jid wireBase = base;
+                Jid encBase = base;
+                if (isTarget && finalEncryptionLid != null && pnBase != null && lidBase != null) {
+                    wireBase = pnBase;
+                    encBase = lidBase;
+                } else if (Jid.SERVER_WHATSAPP.equals(base.server())) {
+                    String mappedLid = identityManager.lidForPn(entry.getKey()).orElse(null);
+                    Jid parsedLid = Jid.parse(mappedLid);
+                    if (parsedLid != null) encBase = parsedLid;
+                }
 
                 for (var d : entry.getValue()) {
-                    if (isTarget && finalEncryptionLid != null && pnBase != null && lidBase != null) {
-                        String wireJid = pnBase.user() + (d.id() != 0 ? ":" + d.id() : "") + "@" + pnBase.server();
-                        String encJid = lidBase.user() + (d.id() != 0 ? ":" + d.id() : "") + "@" + lidBase.server();
-                        allDeviceJids.add(wireJid);
-                        encryptionDeviceJids.add(encJid);
-                    } else {
-                        String jidStr = d.asJid(base.user(), base.server()).asString();
-                        allDeviceJids.add(jidStr);
-                        encryptionDeviceJids.add(jidStr);
-                    }
+                    allDeviceJids.add(d.asJid(wireBase.user(), wireBase.server()).asString());
+                    encryptionDeviceJids.add(d.asJid(encBase.user(), encBase.server()).asString());
                 }
             }
 
@@ -2855,12 +2856,25 @@ public final class JaWaClient implements AutoCloseable {
         return n;
     }
 
+    private boolean isOwnCurrentDevice(Jid jid) {
+        if (creds == null || jid == null) return false;
+        Jid me = Jid.parse(creds.meJid);
+        if (me != null && jid.user().equals(me.user())
+                && jid.device() == me.device()
+                && Jid.SERVER_WHATSAPP.equals(jid.server())) return true;
+        Jid lid = Jid.parse(creds.meLid);
+        return lid != null && jid.user().equals(lid.user())
+            && jid.device() == lid.device()
+            && Jid.SERVER_LID.equals(jid.server());
+    }
+
     public CompletableFuture<List<SignalProtocolAddress>>
             fetchBundlesAndInstallSessions(List<String> deviceJids) {
         List<String> missing = new ArrayList<>();
         for (String dj : deviceJids) {
             Jid j = Jid.parse(dj);
             if (j == null) continue;
+            if (isOwnCurrentDevice(j)) continue;
             SignalProtocolAddress addr = SessionBootstrap.addressFor(j);
             if (!protocolStore.containsSession(addr)) {
                 missing.add(dj);
@@ -2875,8 +2889,7 @@ public final class JaWaClient implements AutoCloseable {
             LOG.debug("Sent pre-key fetch IQ id={} for {} devices", iqId, missing.size());
             return sendIqAsync(q).thenApply(resp -> {
                 if ("error".equals(resp.attr("type"))) {
-                    LOG.warn("Pre-key fetch error: {}", resp);
-                    return List.of();
+                    throw new IllegalStateException("Pre-key fetch failed: " + resp);
                 }
                 var bundles = PreKeyBundleFetcher.parseResponse(resp);
                 LOG.debug("Parsed {} bundles", bundles.size());
@@ -2891,8 +2904,7 @@ public final class JaWaClient implements AutoCloseable {
             BinaryNode q = PreKeyBundleFetcher.buildFetchStanza(iqId, chunk);
             futures.add(sendIqAsync(q).thenApply(resp -> {
                 if ("error".equals(resp.attr("type"))) {
-                    LOG.warn("Pre-key fetch error: {}", resp);
-                    return List.of();
+                    throw new IllegalStateException("Pre-key fetch failed: " + resp);
                 }
                 var bundles = PreKeyBundleFetcher.parseResponse(resp);
                 return SessionBootstrap.installAll(protocolStore, bundles);
@@ -3129,8 +3141,16 @@ public final class JaWaClient implements AutoCloseable {
             boolean fromMe,
             String emoji) {
         long ts = System.currentTimeMillis();
+        String participant = targetParticipant;
+        if (chatJid.endsWith("@g.us") && participant != null
+                && !participant.endsWith("@lid")) {
+            // Other people's messages in LID-addressed groups are keyed
+            // by author LID. Own messages omit participant entirely
+            // (handled in MessageEncoder.reaction).
+            participant = identityManager.lidForPn(participant).orElse(participant);
+        }
         Wa.Message msg = MessageEncoder.reaction(
-            chatJid, targetMsgId, targetParticipant, fromMe, emoji, ts);
+            chatJid, targetMsgId, participant, fromMe, emoji, ts);
         if (chatJid.endsWith("@g.us")) {
             return sendGroupMessage(chatJid, msg);
         }
@@ -3184,11 +3204,14 @@ public final class JaWaClient implements AutoCloseable {
             String footer,
             String buttonText,
             List<MessageEncoder.ListSection> sections) {
-        Wa.Message msg = MessageEncoder.listMessage(
+        // Button list as native-flow single_select everywhere: the
+        // legacy listMessage proto does not render on the phone apps in
+        // private chats and is rejected by the server in groups.
+        Wa.Message msg = MessageEncoder.buttonListMessage(
             title, body, footer, buttonText, sections);
         return chatJid.endsWith("@g.us")
             ? sendGroupMessage(chatJid, msg)
-            : sendDmMessage(chatJid, msg);
+            : sendDmMessage(chatJid, MessageEncoder.viewOnce(msg));
     }
 
     public CompletableFuture<String> sendCtaButtons(
@@ -3199,7 +3222,7 @@ public final class JaWaClient implements AutoCloseable {
         Wa.Message msg = MessageEncoder.interactiveCtaButtons(body, footer, buttons);
         return chatJid.endsWith("@g.us")
             ? sendGroupMessage(chatJid, msg)
-            : sendDmMessage(chatJid, msg);
+            : sendDmMessage(chatJid, MessageEncoder.viewOnce(msg));
     }
 
     public record CarouselCardInput(
@@ -3274,10 +3297,12 @@ public final class JaWaClient implements AutoCloseable {
             String body,
             String footer,
             List<MessageEncoder.QuickReplyButton> buttons) {
-        Wa.Message msg = MessageEncoder.buttonsMessage(body, footer, buttons);
+        // Native-flow quick replies: the legacy buttonsMessage proto is
+        // dropped by current WhatsApp clients in private chats.
+        Wa.Message msg = MessageEncoder.replyButtonsMessage(body, footer, buttons);
         return chatJid.endsWith("@g.us")
             ? sendGroupMessage(chatJid, msg)
-            : sendDmMessage(chatJid, msg);
+            : sendDmMessage(chatJid, MessageEncoder.viewOnce(msg));
     }
 
     public CompletableFuture<String> sendEdit(
@@ -4275,8 +4300,11 @@ public final class JaWaClient implements AutoCloseable {
                 && pairCodeHandler != null) {
             try {
                 BinaryNode finish = pairCodeHandler.buildCompanionFinish(newIqId(), node);
-                send(finish);
-                LOG.debug("Sent companion_finish IQ");
+                if (finish != null) {
+                    sendIq(finish, resp -> LOG.info(
+                        "companion_finish IQ response type={}", resp.attr("type")));
+                    LOG.info("Sent companion_finish IQ");
+                }
             } catch (Throwable t) {
                 LOG.warn("Failed to handle link_code notification", t);
             }

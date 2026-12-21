@@ -27,7 +27,7 @@ public final class PreKeyBundleFetcher {
             Map.of(
                 "xmlns", "encrypt",
                 "type",  "get",
-                "to",    Jid.SERVER_WHATSAPP,
+                "to",    "@" + Jid.SERVER_WHATSAPP,
                 "id",    iqId
             ),
             List.of(new BinaryNode("key", Map.of(), userNodes)));

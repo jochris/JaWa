@@ -77,9 +77,21 @@ public final class PairingCodeHandler {
             List.of(reg));
     }
 
+    /**
+     * Builds the companion_finish IQ for a {@code primary_hello} notification.
+     * Other stages (e.g. {@code refresh_code}, which carries only a pairing
+     * ref and no wrapped primary ephemeral pub) are not finish triggers:
+     * returns {@code null} so the caller ignores them instead of failing.
+     */
     public BinaryNode buildCompanionFinish(String iqId, BinaryNode notification) {
         BinaryNode reg = notification.child("link_code_companion_reg");
         if (reg == null) throw new IllegalStateException("missing <link_code_companion_reg> in notification");
+
+        String stage = reg.attr("stage");
+        if (stage != null && !"primary_hello".equals(stage)) {
+            LOG.info("Ignoring link_code notification stage={} (not primary_hello)", stage);
+            return null;
+        }
 
         byte[] wrappedPrimaryEph = bytes(reg.child("link_code_pairing_wrapped_primary_ephemeral_pub"));
         byte[] primaryIdentityPub = bytes(reg.child("primary_identity_pub"));

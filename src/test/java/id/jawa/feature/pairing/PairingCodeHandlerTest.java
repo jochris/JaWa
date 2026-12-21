@@ -127,6 +127,38 @@ class PairingCodeHandlerTest {
     }
 
     @Test
+    void refreshCodeNotificationIsIgnoredNotFinish() {
+        AuthCreds creds = AuthCreds.generate();
+        PairingCodeHandler h = new PairingCodeHandler(creds);
+        h.buildCompanionHello("hello", "628000000000", "ABCDEFGH");
+
+        BinaryNode notif = new BinaryNode("notification", Map.of(), List.of(
+            new BinaryNode("link_code_companion_reg",
+                Map.of("stage", "refresh_code"), List.of(
+                    new BinaryNode("link_code_pairing_ref", Map.of(), Bytes.random(16))
+                ))
+        ));
+        assertThat(h.buildCompanionFinish("x", notif)).isNull();
+    }
+
+    @Test
+    void primaryHelloMissingWrappedPubStillThrows() {
+        AuthCreds creds = AuthCreds.generate();
+        PairingCodeHandler h = new PairingCodeHandler(creds);
+        h.buildCompanionHello("hello", "628000000000", "ABCDEFGH");
+
+        BinaryNode notif = new BinaryNode("notification", Map.of(), List.of(
+            new BinaryNode("link_code_companion_reg",
+                Map.of("stage", "primary_hello"), List.of(
+                    new BinaryNode("link_code_pairing_ref", Map.of(), Bytes.random(16))
+                ))
+        ));
+        assertThatThrownBy(() -> h.buildCompanionFinish("x", notif))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("wrapped_primary_ephemeral_pub");
+    }
+
+    @Test
     void companionFinishWithoutHelloThrows() {
         AuthCreds creds = AuthCreds.generate();
         PairingCodeHandler h = new PairingCodeHandler(creds);

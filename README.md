@@ -47,12 +47,19 @@ id.jawa
 │   ├── model/                  JID, Auth Credentials, Receipt & Protocol Models
 │   └── store/                  File & In-Memory Persistence Stores
 └── feature/                    Feature Subsystems
-    ├── pairing/                QR & Phone-Code Pairing Handshake
+    ├── pairing/                QR, Phone-Code & Passkey Pairing Handshake
     ├── messaging/              E2EE Messaging, Group Actions & USync Query
     ├── media/                  Media Encrypt/Decrypt & Upload/Download
     ├── appstate/               Multi-Device AppState Sync & LtHash
+    ├── identity/               LID/PN Mapping & Privacy Tokens (tctoken)
+    ├── history/                History Sync Download & State Extraction
+    ├── newsletter/             Channels, Admin, Polls & Plaintext Media
+    ├── community/              Communities & Hidden Subgroups
     ├── status/                 Personal/Group Status, Mentions & Privacy
     ├── business/               Catalog MEX, Business Profile, Greeting/Away Automation
+    ├── payment/                Payment Messages & Checkout Native Flows
+    ├── interactive/            Templates, Poll V6, Quiz, Image Polls & Events
+    ├── bot/                    Meta AI Prompts, Rich Messages & Reporting Tokens
     └── signal/                 E2EE Session Bootstrap & PreKey Management
 ```
 
@@ -87,6 +94,38 @@ client.chats().setDisappearingTimer(chatJid, 86400);
 
 > [!NOTE]
 > All legacy top-level methods on `JaWaClient` (e.g. `client.sendText(...)`, `client.createGroup(...)`) remain fully supported for 100% backward compatibility.
+
+---
+
+## ✅ Live-Verified Message Patterns
+
+The patterns below were verified against a real WhatsApp account in both a
+private chat and a group. A server ACK alone does not prove a message
+renders, so prefer the high-level `client.messages()` / `client.media()`
+send APIs: they apply the wrapping and addressing current WhatsApp clients
+require, which raw `MessageEncoder` output sent through `sendMessage(...)`
+does not.
+
+| Message | Live-verified pattern |
+| :--- | :--- |
+| Text & quote reply | `sendText(...)` in DM and group. DM encryption uses the recipient LID identity while routing stays on the PN JID; the own current device is excluded from pre-key bundle fetches. |
+| Reaction | `sendReaction(...)`. For own group messages the reaction key omits `participant`; for other people's messages in LID-addressed groups the participant is the author LID. |
+| CTA buttons | `sendCtaButtons(...)`. In DM the interactive message is wrapped in `viewOnceMessage` automatically; unwrapped interactive messages are ACKed by the server but silently dropped by clients. |
+| Reply buttons | `sendButtonsMessage(...)` sends native-flow `quick_reply` buttons. The legacy `buttonsMessage` proto no longer renders. |
+| Button list (dropdown) | `sendListMessage(...)` sends a native-flow `single_select` button in DM (view-once wrapped) and group. The legacy `listMessage` proto does not render on the phone apps and is rejected by the server in groups. |
+| Poll, quiz, poll V6, image poll | `sendPoll(...)`, `sendQuiz(...)`, `sendAdvancedPoll(...)`, `sendImagePoll(...)` in DM and group. |
+| Image, HD image, album, sticker, sticker pack | `client.media().sendImage/sendImageHd/sendAlbum/sendSticker/sendStickerPack(...)`. Uploads fall back across all media-connection CDN hosts when the first host is unreachable. |
+| Rich message | `sendRichResponse(...)` with text, code, and table submessages in DM and group. |
+| Template, event, carousel | `sendTemplate(...)`, `sendEvent(...)`, `sendCarousel(...)` in DM and group. |
+| Personal Status | `sendStatusText(...)` with an explicit audience; PN audience JIDs are converted to LID when a mapping is known, and the Status stanza carries no `addressing_mode` attribute (the server rejects it with error 479). |
+| Group Status | `sendGroupStatusText(...)` in the target group. |
+| Payment request & checkout | `requestPayment(...)` followed by `cancelPaymentRequest(...)`, and `reviewAndPay(...)`, delivered to a private chat. Rendering and money movement still depend on market and business payment configuration. |
+| Catalog read | `client.business().getCatalog(...)` / `getCollections(...)` against an account without a catalog return empty results; a non-business profile reads as `null`. |
+| Meta AI prompt | `sendMetaAiPrompt(...)` is accepted and ACKed; a streamed reply was not observed in the live test window, so treat reply handling as unit-verified only. |
+
+Phone pairing-code linking is also live-verified, including ignoring
+non-`primary_hello` link-code notifications (such as `refresh_code`) that
+arrive after `companion_finish` is sent.
 
 ---
 
@@ -528,39 +567,52 @@ public class QrPairingExample {
 <a id="sec-4"></a><a id="buttons-list"></a>
 ### 4. Interactive CTA Buttons & Selection Lists
 
-Send rich interactive call-to-action buttons (URL link, copy promo code, quick reply) and single-selection dropdown lists:
+Send rich interactive call-to-action buttons (URL link, copy promo code, quick reply), reply buttons, and single-selection dropdown lists. Always use the high-level send APIs below, in DM and group alike: in a private chat JaWa wraps the interactive message in `viewOnceMessage` (unwrapped interactive messages are ACKed but never rendered), `sendButtonsMessage` emits native-flow `quick_reply` buttons, and `sendListMessage` emits a native-flow `single_select` button list. The legacy `buttonsMessage` / `listMessage` protos no longer render on current clients and are kept only for parsing/raw use.
 
 ```java
 package com.example;
 
 import id.jawa.client.JaWaClient;
-import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.feature.messaging.MessageEncoder.CtaButton;
 import id.jawa.feature.messaging.MessageEncoder.ListRow;
 import id.jawa.feature.messaging.MessageEncoder.ListSection;
+import id.jawa.feature.messaging.MessageEncoder.QuickReplyButton;
 
 import java.util.List;
 
 public class ButtonsAndListExample {
 
     public static void sendCtaButtons(JaWaClient client, String chatJid) {
-        List<CtaButton> buttons = List.of(
-            CtaButton.url("🌐 Visit GitHub", "https://github.com/jochris/JaWa"),
-            CtaButton.copy("📋 Copy Code", "JAWA-PROMO-2026"),
-            CtaButton.quickReply("🏓 Ping Bot", "ping_cmd")
-        );
-
-        var msg = MessageEncoder.interactiveCtaButtons(
+        client.messages().sendCtaButtons(
+            chatJid,
             "*Interactive CTA Buttons Example*",
             "Choose an action below:",
-            buttons
-        );
-        client.sendMessage(chatJid, msg);
+            List.of(
+                CtaButton.url("🌐 Visit GitHub", "https://github.com/jochris/JaWa"),
+                CtaButton.copy("📋 Copy Code", "JAWA-PROMO-2026"),
+                CtaButton.quickReply("🏓 Ping Bot", "ping_cmd")
+            ));
+    }
+
+    public static void sendReplyButtons(JaWaClient client, String chatJid) {
+        client.messages().sendButtonsMessage(
+            chatJid,
+            "*Reply Buttons Example*",
+            "Choose one:",
+            List.of(
+                new QuickReplyButton("ping_cmd", "🏓 Ping"),
+                new QuickReplyButton("info_cmd", "ℹ️ Info")
+            ));
     }
 
     public static void sendDropdownList(JaWaClient client, String chatJid) {
-        List<CtaButton> buttons = List.of(
-            CtaButton.singleSelect("Open Menu 📋", List.of(
+        client.messages().sendListMessage(
+            chatJid,
+            "Dropdown Selection List Example",
+            "Select an option from the menu:",
+            "JaWa",
+            "Open Menu 📋",
+            List.of(
                 new ListSection("Main Actions", List.of(
                     new ListRow("ping_cmd", "Ping Server", "Check server uptime & health"),
                     new ListRow("menu_cmd", "Show Menu", "Display main navigation")
@@ -569,15 +621,7 @@ public class ButtonsAndListExample {
                     new ListRow("buttons_cmd", "CTA Buttons", "Test interactive buttons"),
                     new ListRow("carousel_cmd", "Carousel Slider", "Test card carousel")
                 ))
-            ))
-        );
-
-        var msg = MessageEncoder.interactiveCtaButtons(
-            "*Dropdown Selection List Example*",
-            "Select an option from the menu:",
-            buttons
-        );
-        client.sendMessage(chatJid, msg);
+            ));
     }
 }
 ```
@@ -1239,8 +1283,10 @@ public class BlocklistExample {
 ### 22. Status Updates & Privacy
 
 Personal Status is sender-key fan-out to an explicit audience, not a DM to
-`status@broadcast`. Pass the audience JIDs (all PN or all LID; known mixed
-lists are resolved through the persisted LID/PN map when possible). Up to five
+`status@broadcast`. Pass the audience JIDs; PN audience entries are converted
+to their LID identity when a mapping is known (pre-key fetch by PN is
+rejected by the server), and the Status stanza carries no `addressing_mode`
+attribute, which the server rejects with error 479. Up to five
 mention targets can be attached; JaWa lists them on the Status stanza and then
 sends the contact/group mention notices. The no-audience overloads use the
 current whitelist privacy rule and fail clearly for contacts/blacklist modes,

@@ -44,6 +44,42 @@ class InteractiveMessagesTest {
     }
 
     @Test
+    void buttonListAndReplyButtonsUseNativeFlow() {
+        Wa.Message list = MessageEncoder.buttonListMessage(
+            "Menu", "Pilih menu", "JaWa", "Buka menu",
+            List.of(new MessageEncoder.ListSection("Menu", List.of(
+                new MessageEncoder.ListRow("ping", "Ping", "Cek bot")))));
+        assertThat(list.hasListMessage()).isFalse();
+        var listButtons = list.getInteractiveMessage()
+            .getNativeFlowMessage().getButtonsList();
+        assertThat(listButtons).hasSize(1);
+        assertThat(listButtons.get(0).getName()).isEqualTo("single_select");
+        assertThat(listButtons.get(0).getButtonParamsJson())
+            .contains("\"title\":\"Buka menu\"")
+            .contains("\"id\":\"ping\"");
+        assertThat(list.getInteractiveMessage().getBody().getText())
+            .isEqualTo("*Menu*\nPilih menu");
+        assertThat(BizNode.buildIfNeeded(
+            MessageEncoder.viewOnce(list))).isNotNull();
+
+        Wa.Message buttons = MessageEncoder.replyButtonsMessage(
+            "Pilih", "JaWa", List.of(
+                new MessageEncoder.QuickReplyButton("ping", "Ping"),
+                new MessageEncoder.QuickReplyButton("info", "Info")));
+        assertThat(buttons.hasButtonsMessage()).isFalse();
+        var flows = buttons.getInteractiveMessage()
+            .getNativeFlowMessage().getButtonsList();
+        assertThat(flows).hasSize(2);
+        assertThat(flows.get(0).getName()).isEqualTo("quick_reply");
+        assertThat(flows.get(0).getButtonParamsJson())
+            .contains("\"display_text\":\"Ping\"")
+            .contains("\"id\":\"ping\"");
+        assertThatThrownBy(() -> MessageEncoder.replyButtonsMessage(
+            "x", null, List.of()))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void catalogButtonsCarryBusinessNumber() {
         var cta = InteractiveMessages.catalogButton("Lihat", "62812:3@s.whatsapp.net");
         assertThat(cta.name()).isEqualTo("cta_catalog");
@@ -162,5 +198,20 @@ class InteractiveMessagesTest {
         assertThat(decoded.getResponse()).isEqualTo(
             Wa.Message.EventResponseMessage.EventResponseType.GOING);
         assertThat(decoded.getExtraGuestCount()).isEqualTo(2);
+    }
+
+    @Test
+    void groupReactionKeyOmitsParticipantForOwnMessage() {
+        Wa.Message own = MessageEncoder.reaction(
+            "120363@g.us", "MSG1", "62812@s.whatsapp.net", true, "🔥", 1L);
+        var ownKey = own.getReactionMessage().getKey();
+        assertThat(ownKey.getFromMe()).isTrue();
+        assertThat(ownKey.hasParticipant()).isFalse();
+
+        Wa.Message other = MessageEncoder.reaction(
+            "120363@g.us", "MSG2", "12345@lid", false, "🔥", 1L);
+        var otherKey = other.getReactionMessage().getKey();
+        assertThat(otherKey.getFromMe()).isFalse();
+        assertThat(otherKey.getParticipant()).isEqualTo("12345@lid");
     }
 }

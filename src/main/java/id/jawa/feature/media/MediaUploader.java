@@ -25,7 +25,7 @@ public final class MediaUploader {
     private static final Logger LOG = LoggerFactory.getLogger(MediaUploader.class);
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(15))
+        .connectTimeout(Duration.ofSeconds(8))
         .build();
 
     private static final Map<MediaCrypto.MediaType, String> MMS_TYPE = Map.of(
@@ -82,7 +82,6 @@ public final class MediaUploader {
         if (mediaConn.hosts().isEmpty()) {
             throw new IllegalStateException("mediaConn has no hosts");
         }
-        String host = mediaConn.hosts().get(0);
         String path = newsletterUploadPath(mediaKind);
         byte[] fileSha256 = id.jawa.protocol.crypto.Sha256.hash(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(fileSha256);
@@ -91,20 +90,33 @@ public final class MediaUploader {
         String mediaId = String.valueOf(
             java.util.concurrent.ThreadLocalRandom.current().nextLong(1_000_000_000L));
 
-        URI uri = URI.create("https://" + host + path + "/" + tokenForPath
-            + "?auth=" + authForQuery + "&token=" + tokenForPath + "&media_id=" + mediaId);
-
-        HttpRequest req = HttpRequest.newBuilder(uri)
-            .header("Origin", "https://web.whatsapp.com")
-            .header("Referer", "https://web.whatsapp.com/")
-            .header("Content-Type", mimetype != null ? mimetype : "application/octet-stream")
-            .timeout(Duration.ofMinutes(2))
-            .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
-            .build();
-
-        LOG.debug("Uploading {} plaintext newsletter bytes to {} (kind={})",
-            bytes.length, host, mediaKind);
-        HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        HttpResponse<String> resp = null;
+        IOException lastError = null;
+        for (String host : mediaConn.hosts()) {
+            URI uri = URI.create("https://" + host + path + "/" + tokenForPath
+                + "?auth=" + authForQuery + "&token=" + tokenForPath + "&media_id=" + mediaId);
+            HttpRequest req = HttpRequest.newBuilder(uri)
+                .header("Origin", "https://web.whatsapp.com")
+                .header("Referer", "https://web.whatsapp.com/")
+                .header("Content-Type", mimetype != null ? mimetype : "application/octet-stream")
+                .timeout(Duration.ofMinutes(2))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
+                .build();
+            LOG.debug("Uploading {} plaintext newsletter bytes to {} (kind={})",
+                bytes.length, host, mediaKind);
+            try {
+                resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (resp.statusCode() >= 200 && resp.statusCode() < 300) break;
+                lastError = new IOException("newsletter media upload failed: HTTP "
+                    + resp.statusCode() + ": " + resp.body());
+                resp = null;
+            } catch (IOException e) {
+                lastError = e;
+                LOG.debug("Newsletter upload host {} failed: {}", host, e.toString());
+            }
+        }
+        if (resp == null) throw lastError != null ? lastError
+            : new IOException("newsletter media upload failed on all hosts");
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
             throw new IOException("newsletter media upload failed: HTTP "
                 + resp.statusCode() + ": " + resp.body());
@@ -127,7 +139,6 @@ public final class MediaUploader {
         if (mediaConn.hosts().isEmpty()) {
             throw new IllegalStateException("mediaConn has no hosts");
         }
-        String host = mediaConn.hosts().get(0);
         String mmsType = MMS_TYPE.get(type);
         if (mmsType == null) throw new IllegalArgumentException("unsupported media type: " + type);
 
@@ -136,19 +147,32 @@ public final class MediaUploader {
         String tokenForPath = URLEncoder.encode(token, StandardCharsets.UTF_8);
         String authForQuery = URLEncoder.encode(mediaConn.auth(), StandardCharsets.UTF_8);
 
-        URI uri = URI.create("https://" + host + "/mms/" + mmsType + "/" + tokenForPath
-            + "?auth=" + authForQuery + "&token=" + tokenForPath);
-
-        HttpRequest req = HttpRequest.newBuilder(uri)
-            .header("Origin", "https://web.whatsapp.com")
-            .header("Referer", "https://web.whatsapp.com/")
-            .header("Content-Type", "application/octet-stream")
-            .timeout(Duration.ofMinutes(2))
-            .POST(HttpRequest.BodyPublishers.ofByteArray(enc.uploadBytes()))
-            .build();
-
-        LOG.debug("Uploading {} bytes to {} (mmsType={})", enc.uploadBytes().length, host, mmsType);
-        HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        HttpResponse<String> resp = null;
+        IOException lastError = null;
+        for (String host : mediaConn.hosts()) {
+            URI uri = URI.create("https://" + host + "/mms/" + mmsType + "/" + tokenForPath
+                + "?auth=" + authForQuery + "&token=" + tokenForPath);
+            HttpRequest req = HttpRequest.newBuilder(uri)
+                .header("Origin", "https://web.whatsapp.com")
+                .header("Referer", "https://web.whatsapp.com/")
+                .header("Content-Type", "application/octet-stream")
+                .timeout(Duration.ofMinutes(2))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(enc.uploadBytes()))
+                .build();
+            LOG.debug("Uploading {} bytes to {} (mmsType={})", enc.uploadBytes().length, host, mmsType);
+            try {
+                resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (resp.statusCode() == 200) break;
+                lastError = new IOException("media upload failed: HTTP "
+                    + resp.statusCode() + ": " + resp.body());
+                resp = null;
+            } catch (IOException e) {
+                lastError = e;
+                LOG.debug("Media upload host {} failed: {}", host, e.toString());
+            }
+        }
+        if (resp == null) throw lastError != null ? lastError
+            : new IOException("media upload failed on all hosts");
 
         if (resp.statusCode() != 200) {
             throw new IOException("media upload failed: HTTP " + resp.statusCode() + ": " + resp.body());
@@ -201,7 +225,6 @@ public final class MediaUploader {
         if (directPath == null || directPath.isBlank() || mediaConn == null || mediaConn.hosts().isEmpty()) {
             return;
         }
-        String host = mediaConn.hosts().get(0);
         String mmsType = MMS_TYPE.get(type);
         if (mmsType == null) return;
 
@@ -213,7 +236,7 @@ public final class MediaUploader {
         String dMd = Base64.getUrlEncoder().withoutPadding().encodeToString(path.getBytes(StandardCharsets.UTF_8));
         String auth = URLEncoder.encode(mediaConn.auth(), StandardCharsets.UTF_8);
 
-        String url = "https://" + host + "/mms/" + mmsType + "/" + token + "?token=" + token + "&d_md=" + dMd + "&auth=" + auth;
+        String url = "https://" + mediaConn.hosts().get(0) + "/mms/" + mmsType + "/" + token + "?token=" + token + "&d_md=" + dMd + "&auth=" + auth;
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create(url))
             .timeout(Duration.ofSeconds(15))
