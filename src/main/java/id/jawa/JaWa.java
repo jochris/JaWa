@@ -8,7 +8,7 @@ public final class JaWa {
     /**
      * Current release version of the JaWa library.
      */
-    public static final String VERSION = "0.0.5";
+    public static final String VERSION = "0.0.6";
 
     private JaWa() {}
 }
