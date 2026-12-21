@@ -6,6 +6,7 @@ import id.jawa.feature.messaging.DecryptedAddon;
 import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.feature.messaging.MessageReceiver;
 import id.jawa.feature.messaging.RetryManager;
+import id.jawa.feature.status.StatusMessages;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.codec.BinaryNode;
 
@@ -436,6 +437,70 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendStatusMedia(Wa.Message mediaMsg) {
         return client.sendStatusMedia(mediaMsg);
+    }
+
+    public CompletableFuture<String> sendStatusText(
+            String text, int backgroundArgb, int fontType,
+            List<String> audienceJids) {
+        return client.sendStatusText(text, backgroundArgb, fontType, audienceJids);
+    }
+
+    public CompletableFuture<String> sendStatusText(
+            String text, int backgroundArgb, int fontType,
+            StatusMessages.StatusSendOptions options) {
+        return client.sendStatusText(text, backgroundArgb, fontType, options);
+    }
+
+    public CompletableFuture<String> sendStatusMedia(
+            Wa.Message mediaMsg, List<String> audienceJids) {
+        return client.sendStatusMedia(mediaMsg, audienceJids);
+    }
+
+    public CompletableFuture<String> sendStatusMedia(
+            Wa.Message mediaMsg, StatusMessages.StatusSendOptions options) {
+        return client.sendStatusMedia(mediaMsg, options);
+    }
+
+    public CompletableFuture<String> sendStatus(
+            Wa.Message message, StatusMessages.StatusSendOptions options) {
+        return client.sendStatus(message, options);
+    }
+
+    public CompletableFuture<String> sendStatus(
+            Wa.Message message, List<String> audienceJids,
+            List<String> mentionJids) {
+        return client.sendStatus(message, audienceJids, mentionJids);
+    }
+
+    public CompletableFuture<String> sendStatusMention(
+            String targetJid, String statusMsgId) {
+        return client.sendStatusMention(targetJid, statusMsgId);
+    }
+
+    public CompletableFuture<String> sendGroupStatus(
+            String groupJid, Wa.Message message) {
+        return client.sendGroupStatus(groupJid, message);
+    }
+
+    public CompletableFuture<String> sendGroupStatusText(
+            String groupJid, String text, int backgroundArgb, int fontType) {
+        return client.sendGroupStatusText(groupJid, text, backgroundArgb, fontType);
+    }
+
+    public CompletableFuture<String> deleteStatus(
+            String statusMsgId, List<String> audienceJids) {
+        return client.deleteStatus(statusMsgId, audienceJids);
+    }
+
+    public CompletableFuture<String> deleteGroupStatus(
+            String groupJid, String statusMsgId, String authorJid,
+            boolean fromMe) {
+        return client.deleteGroupStatus(groupJid, statusMsgId, authorJid, fromMe);
+    }
+
+    public void sendStatusReceipt(String chatJid, String msgId,
+                                  String authorJid, String type) {
+        client.sendStatusReceipt(chatJid, msgId, authorJid, type);
     }
 
     /**

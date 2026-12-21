@@ -51,6 +51,8 @@ id.jawa
     ├── messaging/              E2EE Messaging, Group Actions & USync Query
     ├── media/                  Media Encrypt/Decrypt & Upload/Download
     ├── appstate/               Multi-Device AppState Sync & LtHash
+    ├── status/                 Personal/Group Status, Mentions & Privacy
+    ├── business/               Catalog MEX, Business Profile, Greeting/Away Automation
     └── signal/                 E2EE Session Bootstrap & PreKey Management
 ```
 
@@ -184,7 +186,7 @@ Use the interactive directory below to learn the basic workflow and quickly jump
 | :--- | :--- | :--- | :--- |
 | 19 | **Privacy Settings & Ephemeral** | Configure last seen, online status, avatar, blue ticks, disappearing timers | [View Guide & Code](#privacy-settings) |
 | 20 | **Blocklist Management** | Query blocked contacts, block and unblock users | [View Guide & Code](#blocklist) |
-| 21 | **Status Privacy Settings** | Configure contact audience for WhatsApp status stories | [View Guide & Code](#status-privacy) |
+| 21 | **Status Updates & Privacy** | Personal/group Status, mentions, deletion, top-level `<status>` receiving, audience privacy | [View Guide & Code](#status-privacy) |
 | 22 | **Profile, Privacy & Blocklist API** | Unified API for about status, profile picture, and blocklist actions | [View Guide & Code](#profile-privacy-api) |
 
 #### 👤 7. Profile, Contacts & WhatsApp Business
@@ -195,6 +197,7 @@ Use the interactive directory below to learn the basic workflow and quickly jump
 | 25 | **Contact QR & Business Short Links** | Generate contact QR links and resolve wa.me/message short links | [View Guide & Code](#qr-shortlinks) |
 | 26 | **Business Profiles & USync Info** | Query operating hours, address, email, categories, and multi-field USync | [View Guide & Code](#biz-usync) |
 | 27 | **Order Details (Business Commerce)** | Parse checkout order details, items, currency, and total amount | [View Guide & Code](#order-details) |
+| 36 | **Catalog & Business Tools** | Browse catalog/collections/products via MEX, edit business profile, quick replies, greeting/away automation, SMB chat assignment | [View Guide & Code](#catalog-business) |
 | 28 | **Updating Push Name** | Update companion device display name broadcasted to contacts | [View Guide & Code](#push-name) |
 | 29 | **Meta AI Bot Discovery** | Discover WhatsApp Meta AI personas and bot accounts registered on server | [View Guide & Code](#bot-discovery) |
 
@@ -1230,25 +1233,69 @@ public class BlocklistExample {
 ---
 
 <a id="sec-22"></a><a id="status-privacy"></a>
-### 22. Status Privacy Settings
+### 22. Status Updates & Privacy
 
-Check status broadcast audience settings (contacts, blacklist, or whitelist modes):
+Personal Status is sender-key fan-out to an explicit audience, not a DM to
+`status@broadcast`. Pass the audience JIDs (all PN or all LID; known mixed
+lists are resolved through the persisted LID/PN map when possible). Up to five
+mention targets can be attached; JaWa lists them on the Status stanza and then
+sends the contact/group mention notices. The no-audience overloads use the
+current whitelist privacy rule and fail clearly for contacts/blacklist modes,
+because JaWa does not maintain a contacts database.
+
+Group Status uses `groupStatusMessageV2` plus
+`<meta is_group_status="true" origin="group_status"/>`. Incoming personal and
+group statuses are accepted from both `<message>` and the newer top-level
+`<status>` stanza, acked with `class="status"`, and exposed through
+`decoded.statusKind()`, `decoded.isPersonalStatus()`,
+`decoded.isGroupStatus()`, and `decoded.statusMention()`. Pairwise
+`session_scope="status"` sessions are stored separately from DM sessions.
 
 ```java
 package com.example;
 
 import id.jawa.client.JaWaClient;
 import id.jawa.domain.model.StatusPrivacy;
+import id.jawa.feature.messaging.MessageEncoder;
+import id.jawa.feature.status.StatusMessages;
 
 import java.util.List;
 
-public class StatusPrivacyExample {
+public class StatusExample {
 
-    public static void checkStatusPrivacy(JaWaClient client) throws Exception {
+    public static void status(JaWaClient client) throws Exception {
+        List<String> audience = List.of(
+            "628123456789@s.whatsapp.net",
+            "628987654321@s.whatsapp.net");
+
+        String statusId = client.messages().sendStatusText(
+            "Halo dari JaWa", 0xFF007ACC, 1,
+            StatusMessages.StatusSendOptions.of(
+                audience,
+                List.of("628123456789@s.whatsapp.net", "120363000000000000@g.us")))
+            .get();
+
+        client.messages().sendGroupStatusText(
+            "120363000000000000@g.us", "Status grup", 0xFF128C7E, 0).get();
+
+        // Delete from the same audience that received the personal Status.
+        client.messages().deleteStatus(statusId, audience).get();
+
+        // Own group Status uses edit=7; admin delete of another member uses edit=8.
+        client.messages().deleteGroupStatus(
+            "120363000000000000@g.us", "STATUS_ID", "628123456789@s.whatsapp.net", false)
+            .get();
+
         List<StatusPrivacy> settings = client.privacy().getStatusPrivacy().get();
         for (StatusPrivacy sp : settings) {
-            System.out.println("Type: " + sp.type() + " Default: " + sp.isDefault() + " Users: " + sp.list().size());
+            System.out.println("Type: " + sp.type()
+                + " Default: " + sp.isDefault()
+                + " Users: " + sp.list().size());
         }
+
+        // contacts | whitelist | blacklist. This controls who can view
+        // Status updates, unlike privacy category "status" (About text).
+        client.privacy().setStatusPrivacy("whitelist", audience).get();
     }
 }
 ```
@@ -1587,6 +1634,63 @@ public class PrivacyReceiptsExample {
         System.out.println("Privacy receipt sent for companion sync");
     }
 }
+```
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
+<a id="sec-32"></a><a id="catalog-business"></a>
+### 32. Catalog & Business Tools
+
+Browse a WhatsApp Business catalog through the MEX queries WhatsApp Web uses
+(the legacy `w:biz:catalog` IQ is no longer answered; the owner is addressed
+by LID when a mapping is known). Prices are in thousandths of the currency
+unit, exactly as on the wire. Product create/update/delete has no WA Web
+equivalent and is not offered.
+
+```java
+import id.jawa.domain.model.Catalog;
+import id.jawa.domain.model.CatalogCollection;
+import id.jawa.feature.business.AutomatedMessages;
+import id.jawa.feature.business.BusinessStanzas;
+
+Catalog page = client.business().getCatalog(null, 10, null).get(); // own catalog
+page.products().forEach(p -> System.out.println(p.name() + " " + p.price() + " " + p.currency()));
+Catalog next = client.business().getCatalog(null, 10, page.nextPageCursor()).get();
+
+for (CatalogCollection c : client.business().getCollections(null, 51).get()) {
+    System.out.println(c.name() + ": " + c.products().size() + " products");
+}
+
+// Edit the own business profile (delta; null fields stay untouched).
+// Business-hours times are minutes from midnight; closed days are omitted.
+client.business().updateProfile(BusinessStanzas.EditProfile.builder()
+    .description("Toko kopi")
+    .websites(java.util.List.of("https://example.com"))
+    .businessHours("Asia/Jakarta", java.util.List.of(
+        new id.jawa.domain.model.BusinessProfile.BusinessHourConfig(
+            "mon", "specific_hours", "540", "1020")))
+    .build()).get();
+
+// Quick replies and SMB chat assignment sync through app-state.
+client.business().setQuickReply("qr-halo", "/halo", "Halo kak, ada yang bisa dibantu?",
+    java.util.List.of("halo")).get();
+client.business().deleteQuickReply("qr-halo").get();
+client.business().setDeviceAgent("agent-1", "CS Satu", 1, false).get();
+client.business().assignChat(chatJid, "agent-1").get();
+client.business().assignChat(chatJid, null).get(); // unassign
+
+// Greeting/away have no companion wire protocol (primary-phone automation,
+// not synced), so JaWa runs the same trigger rules locally: feed incoming
+// DMs in and the automated text is sent as a normal message when a rule fires.
+client.business().setGreeting(AutomatedMessages.Greeting.of("Halo, selamat datang!"));
+client.business().setAway(AutomatedMessages.Away.outsideBusinessHours(
+    "Kami sedang tutup, balas besok ya.",
+    java.util.Map.of(java.time.DayOfWeek.MONDAY,
+        new AutomatedMessages.Window(java.time.LocalTime.of(9, 0),
+                                     java.time.LocalTime.of(17, 0)))));
+client.business().handleAutomatedReply(chatJid, false).get();
 ```
 
 [↑ Back to Feature Directory](#feature-directory)

@@ -114,6 +114,111 @@ public final class AppStateActions {
                     .setLabeled(labeled)).build());
     }
 
+    /**
+     * Status-audience privacy mutation. {@code mode} accepts contacts,
+     * whitelist/allowlist, or blacklist/denylist; the user list is a complete
+     * replacement for allow/deny modes.
+     */
+    public static Pending statusPrivacy(String mode, List<String> userJids) {
+        String normalized = mode == null ? "" : mode.trim().toLowerCase();
+        Wa.SyncActionValue.StatusPrivacyAction.StatusDistributionMode distribution =
+            switch (normalized) {
+                case "contacts", "contact" ->
+                    Wa.SyncActionValue.StatusPrivacyAction.StatusDistributionMode.CONTACTS;
+                case "whitelist", "allowlist", "allow_list", "only_share_with" ->
+                    Wa.SyncActionValue.StatusPrivacyAction.StatusDistributionMode.ALLOW_LIST;
+                case "blacklist", "denylist", "deny_list", "contacts_except" ->
+                    Wa.SyncActionValue.StatusPrivacyAction.StatusDistributionMode.DENY_LIST;
+                case "close_friends", "closefriends" ->
+                    Wa.SyncActionValue.StatusPrivacyAction.StatusDistributionMode.CLOSE_FRIENDS;
+                default -> throw new IllegalArgumentException(
+                    "status privacy mode must be contacts, whitelist, blacklist, or close_friends: " + mode);
+            };
+        Wa.SyncActionValue.StatusPrivacyAction.Builder action =
+            Wa.SyncActionValue.StatusPrivacyAction.newBuilder().setMode(distribution);
+        if (userJids != null) {
+            for (String jid : userJids) {
+                if (jid != null && !jid.isBlank()) action.addUserJid(jid.trim());
+            }
+        }
+        return new Pending(PatchName.REGULAR_HIGH, List.of("status_privacy"),
+            Wa.SyncdMutation.SyncdOperation.SET,
+            baseValue().setStatusPrivacy(action).build());
+    }
+
+    /**
+     * Business quick reply template. Index is {@code ["quick_reply", id]}
+     * in the {@code regular} collection (zapo appstate schema QuickReply).
+     */
+    public static Pending quickReply(String id, String shortcut, String message,
+                                     List<String> keywords, int count) {
+        Wa.SyncActionValue.QuickReplyAction.Builder action =
+            Wa.SyncActionValue.QuickReplyAction.newBuilder()
+                .setShortcut(shortcut == null ? "" : shortcut)
+                .setMessage(message == null ? "" : message)
+                .setCount(Math.max(0, count))
+                .setDeleted(false);
+        if (keywords != null) {
+            for (String keyword : keywords) {
+                if (keyword != null && !keyword.isBlank()) action.addKeywords(keyword.trim());
+            }
+        }
+        return new Pending(PatchName.REGULAR, List.of("quick_reply", id),
+            Wa.SyncdMutation.SyncdOperation.SET,
+            baseValue().setQuickReplyAction(action).build());
+    }
+
+    /** Deletes a business quick reply template by id. */
+    public static Pending deleteQuickReply(String id) {
+        return new Pending(PatchName.REGULAR, List.of("quick_reply", id),
+            Wa.SyncdMutation.SyncdOperation.REMOVE,
+            baseValue().setQuickReplyAction(Wa.SyncActionValue.QuickReplyAction.newBuilder()
+                .setDeleted(true)).build());
+    }
+
+    /**
+     * SMB chat assignment to a device/agent. Index is
+     * {@code ["agentChatAssignment", chatJid]} in {@code regular};
+     * a null/blank agent id unassigns.
+     */
+    public static Pending chatAssignment(String chatJid, String deviceAgentId) {
+        boolean unassign = deviceAgentId == null || deviceAgentId.isBlank();
+        Wa.SyncActionValue.ChatAssignmentAction.Builder action =
+            Wa.SyncActionValue.ChatAssignmentAction.newBuilder();
+        if (!unassign) action.setDeviceAgentID(deviceAgentId.trim());
+        return new Pending(PatchName.REGULAR, List.of("agentChatAssignment", chatJid),
+            unassign ? Wa.SyncdMutation.SyncdOperation.REMOVE
+                     : Wa.SyncdMutation.SyncdOperation.SET,
+            baseValue().setChatAssignment(action).build());
+    }
+
+    /**
+     * SMB device agent registration. Index is {@code ["deviceAgent", agentId]}
+     * in {@code regular}; soft-deleted agents stay listed.
+     */
+    public static Pending deviceAgent(String agentId, String name, int deviceId,
+                                      boolean deleted) {
+        Wa.SyncActionValue.AgentAction.Builder action =
+            Wa.SyncActionValue.AgentAction.newBuilder()
+                .setDeviceID(deviceId)
+                .setIsDeleted(deleted);
+        if (name != null) action.setName(name);
+        return new Pending(PatchName.REGULAR, List.of("deviceAgent", agentId),
+            Wa.SyncdMutation.SyncdOperation.SET,
+            baseValue().setAgentAction(action).build());
+    }
+
+    /** Marks an assigned chat opened/closed for the given agent. */
+    public static Pending chatAssignmentOpened(String chatJid, String agentId, boolean opened) {
+        return new Pending(PatchName.REGULAR,
+            List.of("agentChatAssignmentOpenedStatus", chatJid,
+                agentId == null ? "" : agentId),
+            Wa.SyncdMutation.SyncdOperation.SET,
+            baseValue().setChatAssignmentOpenedStatus(
+                Wa.SyncActionValue.ChatAssignmentOpenedStatusAction.newBuilder()
+                    .setChatOpened(opened)).build());
+    }
+
     public static Pending labelMessage(String labelId, String chatJid, String messageId,
                                        boolean fromMe, String participantJid, boolean labeled) {
         return new Pending(PatchName.REGULAR,

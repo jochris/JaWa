@@ -114,6 +114,20 @@ public final class GroupSender {
                                      List<String> participantDeviceJids,
                                      Wa.Message message,
                                      List<BinaryNode> extraNodes) {
+        return buildStanza(protocolStore, senderKeyStore, creds, msgId,
+            groupJid, participantDeviceJids, message, extraNodes, Map.of());
+    }
+
+    /** Sender-key stanza with extra outer nodes and stanza attributes. */
+    public static Result buildStanza(JaWaProtocolStore protocolStore,
+                                     SenderKeyStore senderKeyStore,
+                                     AuthCreds creds,
+                                     String msgId,
+                                     String groupJid,
+                                     List<String> participantDeviceJids,
+                                     Wa.Message message,
+                                     List<BinaryNode> extraNodes,
+                                     Map<String, String> extraAttrs) {
         Objects.requireNonNull(protocolStore);
         Objects.requireNonNull(senderKeyStore);
         Objects.requireNonNull(message);
@@ -209,7 +223,8 @@ public final class GroupSender {
         Map<String, String> attrs = new LinkedHashMap<>();
         attrs.put("to", groupJid);
         attrs.put("id", msgId);
-        attrs.put("type", "text");
+        attrs.put("type", stanzaType(message));
+        if (extraAttrs != null) attrs.putAll(extraAttrs);
         if (!phash.isEmpty()) {
             attrs.put("phash", phash);
         }
@@ -219,8 +234,32 @@ public final class GroupSender {
             List.copyOf(failedSkdmRecipients));
     }
 
+    public static String stanzaType(Wa.Message msg) {
+        if (msg == null) return "text";
+        Wa.Message inner = msg;
+        if (inner.hasGroupStatusMessageV2() && inner.getGroupStatusMessageV2().hasMessage()) {
+            inner = inner.getGroupStatusMessageV2().getMessage();
+        } else if (inner.hasGroupStatusMessage() && inner.getGroupStatusMessage().hasMessage()) {
+            inner = inner.getGroupStatusMessage().getMessage();
+        } else if (inner.hasStatusMentionMessage() && inner.getStatusMentionMessage().hasMessage()) {
+            inner = inner.getStatusMentionMessage().getMessage();
+        } else if (inner.hasGroupStatusMentionMessage()
+                && inner.getGroupStatusMentionMessage().hasMessage()) {
+            inner = inner.getGroupStatusMentionMessage().getMessage();
+        }
+        if (inner.hasReactionMessage() || inner.hasEncReactionMessage()) return "reaction";
+        if (getMediaTypeFromMessage(inner) != null) return "media";
+        return "text";
+    }
+
     public static String getMediaTypeFromMessage(Wa.Message msg) {
         if (msg == null) return null;
+        if (msg.hasGroupStatusMessageV2() && msg.getGroupStatusMessageV2().hasMessage()) {
+            return getMediaTypeFromMessage(msg.getGroupStatusMessageV2().getMessage());
+        }
+        if (msg.hasGroupStatusMessage() && msg.getGroupStatusMessage().hasMessage()) {
+            return getMediaTypeFromMessage(msg.getGroupStatusMessage().getMessage());
+        }
         if (msg.hasViewOnceMessage()) {
             return getMediaTypeFromMessage(msg.getViewOnceMessage().getMessage());
         }

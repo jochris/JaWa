@@ -7,6 +7,9 @@ import id.jawa.domain.model.BlocklistItem;
 import id.jawa.domain.model.BotListInfo;
 import id.jawa.domain.model.BusinessMessageLinkTarget;
 import id.jawa.domain.model.BusinessProfile;
+import id.jawa.domain.model.Catalog;
+import id.jawa.domain.model.CatalogCollection;
+import id.jawa.domain.model.CatalogProduct;
 import id.jawa.domain.model.ChatPresence;
 import id.jawa.domain.model.CommunitySubGroup;
 import id.jawa.domain.model.ContactQrTarget;
@@ -53,6 +56,9 @@ import id.jawa.feature.appstate.AppStateStateStore;
 import id.jawa.feature.appstate.FileAppStateKeyStorage;
 import id.jawa.feature.appstate.PatchName;
 import id.jawa.feature.bot.BotMessages;
+import id.jawa.feature.business.AutomatedMessages;
+import id.jawa.feature.business.BusinessStanzas;
+import id.jawa.feature.business.CatalogMex;
 import id.jawa.feature.bot.ReportingToken;
 import id.jawa.feature.bot.RichMessage;
 import id.jawa.feature.identity.IdentityManager;
@@ -81,6 +87,7 @@ import id.jawa.feature.pairing.ClientPayloadBuilder;
 import id.jawa.feature.pairing.PairingCodeHandler;
 import id.jawa.feature.pairing.PairingHandler;
 import id.jawa.feature.pairing.PasskeyPairing;
+import id.jawa.feature.status.StatusMessages;
 import id.jawa.feature.signal.JaWaProtocolStore;
 import id.jawa.feature.signal.PreKeyBundleFetcher;
 import id.jawa.feature.signal.PreKeyManager;
@@ -419,6 +426,8 @@ public final class JaWaClient implements AutoCloseable {
     private final ProfileService profileService = new ProfileService(this);
     private final ChatService chatService = new ChatService(this);
     private final PrivacyService privacyService = new PrivacyService(this);
+    private final BusinessService businessService = new BusinessService(this);
+    private final AutomatedMessages automatedMessages = new AutomatedMessages();
 
     private final ConcurrentHashMap<String, GroupListQuery.GroupInfo>
         groupCache = new ConcurrentHashMap<>();
@@ -1146,6 +1155,17 @@ public final class JaWaClient implements AutoCloseable {
      * @return PrivacyService domain instance
      */
     public PrivacyService privacy() { return privacyService; }
+
+    /**
+     * Accesses the business service namespace for catalogs, business profile
+     * editing, quick replies, greeting/away automation, and chat assignment.
+     *
+     * @return BusinessService domain instance
+     */
+    public BusinessService business() { return businessService; }
+
+    /** Local greeting/away automation state (not synced; see AutomatedMessages). */
+    public AutomatedMessages automatedMessages() { return automatedMessages; }
 
     /**
      * Establishes a WebSocket connection to WhatsApp servers and initiates the Noise cryptographic handshake.
@@ -1889,14 +1909,291 @@ public final class JaWaClient implements AutoCloseable {
             : sendDmMessage(chatJid, msg);
     }
 
+    /**
+     * Posts a text Status using the whitelist audience from the current
+     * Status privacy setting. Contacts/blacklist modes need an explicit
+     * audience overload because JaWa does not maintain a contacts database.
+     */
     public CompletableFuture<String> sendStatusText(
             String text, int backgroundArgb, int fontType) {
-        Wa.Message msg = MessageEncoder.statusTextMessage(text, backgroundArgb, fontType);
-        return sendDmMessage("status@broadcast", msg);
+        return sendStatusWithPrivacyAudience(
+            MessageEncoder.statusTextMessage(text, backgroundArgb, fontType));
     }
 
+    public CompletableFuture<String> sendStatusText(
+            String text, int backgroundArgb, int fontType,
+            List<String> audienceJids) {
+        return sendStatus(MessageEncoder.statusTextMessage(text, backgroundArgb, fontType),
+            StatusMessages.StatusSendOptions.audience(audienceJids));
+    }
+
+    public CompletableFuture<String> sendStatusText(
+            String text, int backgroundArgb, int fontType,
+            StatusMessages.StatusSendOptions options) {
+        return sendStatus(MessageEncoder.statusTextMessage(text, backgroundArgb, fontType),
+            options);
+    }
+
+    /** Posts a media Status using the whitelist privacy audience. */
     public CompletableFuture<String> sendStatusMedia(Wa.Message mediaMsg) {
-        return sendDmMessage("status@broadcast", mediaMsg);
+        return sendStatusWithPrivacyAudience(mediaMsg);
+    }
+
+    public CompletableFuture<String> sendStatusMedia(
+            Wa.Message mediaMsg, List<String> audienceJids) {
+        return sendStatus(mediaMsg,
+            StatusMessages.StatusSendOptions.audience(audienceJids));
+    }
+
+    public CompletableFuture<String> sendStatusMedia(
+            Wa.Message mediaMsg, StatusMessages.StatusSendOptions options) {
+        return sendStatus(mediaMsg, options);
+    }
+
+    /**
+     * Posts a personal Status to an explicit audience. Mention targets are
+     * listed on the Status stanza and then notified with separate
+     * statusMentionMessage/groupStatusMentionMessage messages.
+     */
+    public CompletableFuture<String> sendStatus(
+            Wa.Message message, StatusMessages.StatusSendOptions options) {
+        Objects.requireNonNull(message, "message");
+        Objects.requireNonNull(options, "options");
+        return sendPersonalStatus(message, options, Map.of()).thenCompose(statusId -> {
+            CompletableFuture<Void> notices = CompletableFuture.completedFuture(null);
+            for (String target : options.mentionJids()) {
+                notices = notices.thenCompose(ignored ->
+                    sendStatusMention(target, statusId).thenApply(id -> null));
+            }
+            return notices.thenApply(ignored -> statusId);
+        });
+    }
+
+    public CompletableFuture<String> sendStatus(
+            Wa.Message message, List<String> audienceJids,
+            List<String> mentionJids) {
+        return sendStatus(message,
+            StatusMessages.StatusSendOptions.of(audienceJids, mentionJids));
+    }
+
+    /** Sends one Status mention notice to a contact or group. */
+    public CompletableFuture<String> sendStatusMention(
+            String targetJid, String statusMsgId) {
+        String target = StatusMessages.bare(targetJid);
+        if (target == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalArgumentException("invalid status mention target: " + targetJid));
+        }
+        String own = ownJidFor(target);
+        Wa.Message notice = StatusMessages.statusMentionMessage(target, statusMsgId, own);
+        return target.endsWith("@g.us")
+            ? sendGroupMessage(target, notice)
+            : sendDmMessage(target, notice);
+    }
+
+    /** Posts a Status inside a group using groupStatusMessageV2 plus meta. */
+    public CompletableFuture<String> sendGroupStatus(
+            String groupJid, Wa.Message message) {
+        if (groupJid == null || !groupJid.endsWith("@g.us")) {
+            return CompletableFuture.failedFuture(
+                new IllegalArgumentException("group status target must be a group JID"));
+        }
+        Objects.requireNonNull(message, "message");
+        return sendGroupMessage(groupJid,
+            StatusMessages.groupStatusMessage(message),
+            List.of(StatusMessages.groupStatusMetaNode()), Map.of());
+    }
+
+    public CompletableFuture<String> sendGroupStatusText(
+            String groupJid, String text, int backgroundArgb, int fontType) {
+        return sendGroupStatus(groupJid,
+            MessageEncoder.statusTextMessage(text, backgroundArgb, fontType));
+    }
+
+    /** Deletes an own personal Status from the original audience. */
+    public CompletableFuture<String> deleteStatus(
+            String statusMsgId, List<String> audienceJids) {
+        Wa.Message revoke = StatusMessages.revokeMessage(
+            StatusMessages.STATUS_BROADCAST_JID, statusMsgId, null, true);
+        return sendPersonalStatus(revoke,
+            StatusMessages.StatusSendOptions.audience(audienceJids),
+            Map.of("edit", "7"));
+    }
+
+    /** Deletes a group Status; edit=7 for own, edit=8 for admin delete. */
+    public CompletableFuture<String> deleteGroupStatus(
+            String groupJid, String statusMsgId, String authorJid,
+            boolean fromMe) {
+        if (groupJid == null || !groupJid.endsWith("@g.us")) {
+            return CompletableFuture.failedFuture(
+                new IllegalArgumentException("group status target must be a group JID"));
+        }
+        Wa.Message revoke = StatusMessages.revokeMessage(
+            groupJid, statusMsgId, authorJid, fromMe);
+        return sendGroupMessage(groupJid, revoke,
+            List.of(StatusMessages.groupStatusMetaNode()),
+            Map.of("edit", fromMe ? "7" : "8"));
+    }
+
+    private CompletableFuture<String> sendStatusWithPrivacyAudience(Wa.Message message) {
+        return getStatusPrivacy().thenCompose(rules -> {
+            StatusPrivacy rule = rules.stream()
+                .filter(StatusPrivacy::isDefault)
+                .findFirst()
+                .orElse(rules.isEmpty() ? null : rules.get(0));
+            if (rule == null || !"whitelist".equalsIgnoreCase(rule.type())
+                    || rule.list() == null || rule.list().isEmpty()) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                    "status audience is not a non-empty whitelist; pass audienceJids explicitly"));
+            }
+            return sendStatus(message,
+                StatusMessages.StatusSendOptions.audience(rule.list()));
+        });
+    }
+
+    private List<String> resolveStatusAudience(List<String> audienceJids) {
+        List<String> users = new ArrayList<>();
+        for (String raw : audienceJids) {
+            String bare = StatusMessages.bare(raw);
+            if (bare != null && !users.contains(bare)) users.add(bare);
+        }
+        boolean hasLid = users.stream().anyMatch(j -> j.endsWith("@lid"));
+        boolean hasPn = users.stream().anyMatch(j -> j.endsWith("@s.whatsapp.net"));
+        if (hasLid && hasPn) {
+            List<String> asLid = new ArrayList<>();
+            boolean allLid = true;
+            for (String user : users) {
+                if (user.endsWith("@lid")) {
+                    asLid.add(user);
+                } else {
+                    Optional<String> lid = identityManager.lidForPn(user);
+                    if (lid.isEmpty()) { allLid = false; break; }
+                    if (!asLid.contains(lid.get())) asLid.add(lid.get());
+                }
+            }
+            if (allLid) return StatusMessages.normalizeAudience(asLid);
+            List<String> asPn = new ArrayList<>();
+            boolean allPn = true;
+            for (String user : users) {
+                if (user.endsWith("@s.whatsapp.net")) {
+                    asPn.add(user);
+                } else {
+                    Optional<String> pn = identityManager.pnForLid(user);
+                    if (pn.isEmpty()) { allPn = false; break; }
+                    if (!asPn.contains(pn.get())) asPn.add(pn.get());
+                }
+            }
+            if (allPn) return StatusMessages.normalizeAudience(asPn);
+        }
+        return StatusMessages.normalizeAudience(users);
+    }
+
+    private CompletableFuture<String> sendPersonalStatus(
+            Wa.Message message, StatusMessages.StatusSendOptions options,
+            Map<String, String> extraAttrs) {
+        final List<String> audience;
+        try {
+            audience = resolveStatusAudience(options.audienceJids());
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        boolean lidAddressing = audience.get(0).endsWith("@lid");
+        String own = ownJidFor(audience.get(0));
+        if (own == null || IdentityManager.isLid(own) != lidAddressing) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                lidAddressing
+                    ? "own LID is unknown; cannot send LID-addressed status"
+                    : "own PN JID is unknown; cannot send PN-addressed status"));
+        }
+        LinkedHashSet<String> bareUsers = new LinkedHashSet<>(audience);
+        bareUsers.add(own);
+        Wa.Message outbound = prepareOutbound(
+            StatusMessages.STATUS_BROADCAST_JID, message);
+        return queryDevices(bareUsers).thenCompose(devicesMap -> {
+            List<String> allDeviceJids = new ArrayList<>();
+            for (String bareUser : bareUsers) {
+                Jid base = Jid.parse(bareUser);
+                if (base == null) continue;
+                for (var device : devicesMap.getOrDefault(bareUser, List.of())) {
+                    String deviceJid = device.asJid(base.user(), base.server()).asString();
+                    if (!allDeviceJids.contains(deviceJid)) allDeviceJids.add(deviceJid);
+                }
+            }
+            if (allDeviceJids.isEmpty()) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                    "no devices found for status audience"));
+            }
+            return fetchBundlesAndInstallSessions(allDeviceJids).thenApply(addresses -> {
+                String msgId = generateMessageId();
+                messageSendLock.lock();
+                try {
+                    List<BinaryNode> extras = new ArrayList<>();
+                    BinaryNode mentions = StatusMessages.mentionedUsersMetaNode(
+                        options.mentionJids());
+                    if (mentions != null) extras.add(mentions);
+                    Map<String, String> attrs = new LinkedHashMap<>();
+                    attrs.put("addressing_mode", lidAddressing ? "lid" : "pn");
+                    attrs.putAll(extraAttrs);
+                    GroupSender.Result result = GroupSender.buildStanza(
+                        protocolStore, senderKeyStore, creds, msgId,
+                        StatusMessages.STATUS_BROADCAST_JID, allDeviceJids,
+                        outbound, extras, attrs);
+                    send(result.stanza());
+                    sentMessageCache.put(StatusMessages.STATUS_BROADCAST_JID,
+                        msgId, outbound);
+                    messageSecrets.captureOwn(StatusMessages.STATUS_BROADCAST_JID,
+                        ownJids(), msgId, outbound,
+                        System.currentTimeMillis() / 1000L);
+                    LOG.info("Sent status id={} audience={} device(s)={} mentions={}",
+                        msgId, audience.size(), allDeviceJids.size(),
+                        options.mentionJids().size());
+                    return msgId;
+                } finally {
+                    messageSendLock.unlock();
+                }
+            });
+        });
+    }
+
+    /**
+     * Sets who can view Status updates. Sends the Status-audience IQ and,
+     * when persistent app-state storage is configured, the matching
+     * status_privacy app-state mutation for other devices.
+     */
+    public CompletableFuture<Void> setStatusPrivacy(
+            String type, List<String> userJids) {
+        String normalized = StatusMessages.normalizePrivacyType(type);
+        List<String> users = userJids == null ? List.of() : userJids;
+        return setStatusPrivacyIq(normalized, users).thenCompose(ignored -> {
+            if (appStateManager == null) return CompletableFuture.completedFuture(null);
+            return writeAppState(AppStateActions.statusPrivacy(normalized, users))
+                .handle((resp, error) -> {
+                    if (error != null) {
+                        LOG.warn("Status privacy IQ succeeded but app-state sync failed: {}",
+                            error.toString());
+                    }
+                    return null;
+                });
+        });
+    }
+
+    /** Raw Status-audience privacy setter IQ only. */
+    public CompletableFuture<Void> setStatusPrivacyIq(
+            String type, List<String> userJids) {
+        BinaryNode iq = StatusMessages.statusPrivacySetterIq(
+            newIqId(), type, userJids);
+        return sendIqAsync(iq).thenAccept(resp -> {
+            if ("error".equals(resp.attr("type"))) {
+                throw new IllegalStateException(
+                    "Failed to set status privacy: " + resp);
+            }
+        });
+    }
+
+    /** App-state Status privacy mutation only. */
+    public CompletableFuture<BinaryNode> syncStatusPrivacy(
+            String mode, List<String> userJids) {
+        return writeAppState(AppStateActions.statusPrivacy(mode, userJids));
     }
 
     public CompletableFuture<String> sendNewsletterText(
@@ -2152,6 +2449,49 @@ public final class JaWaClient implements AutoCloseable {
         return writeAppState(AppStateActions.labelChat(labelId, chatJid, labeled));
     }
 
+
+    /** Creates/edits a business quick reply template via app-state. */
+    public CompletableFuture<BinaryNode> setQuickReply(String id, String shortcut,
+                                                       String message, List<String> keywords) {
+        return writeAppState(AppStateActions.quickReply(id, shortcut, message, keywords, 0));
+    }
+
+    /** Deletes a business quick reply template via app-state. */
+    public CompletableFuture<BinaryNode> deleteQuickReply(String id) {
+        return writeAppState(AppStateActions.deleteQuickReply(id));
+    }
+
+    /** Registers/updates an SMB device agent via app-state. */
+    public CompletableFuture<BinaryNode> setDeviceAgent(String agentId, String name,
+                                                        int deviceId, boolean deleted) {
+        return writeAppState(AppStateActions.deviceAgent(agentId, name, deviceId, deleted));
+    }
+
+    /** Assigns a chat to an SMB agent (null/blank agent unassigns) via app-state. */
+    public CompletableFuture<BinaryNode> assignChat(String chatJid, String deviceAgentId) {
+        return writeAppState(AppStateActions.chatAssignment(chatJid, deviceAgentId));
+    }
+
+    /** Marks an assigned chat opened/closed for an agent via app-state. */
+    public CompletableFuture<BinaryNode> setChatAssignmentOpened(String chatJid,
+                                                                 String agentId, boolean opened) {
+        return writeAppState(AppStateActions.chatAssignmentOpened(chatJid, agentId, opened));
+    }
+
+    /**
+     * Feeds an incoming DM into local greeting/away automation and sends the
+     * automated text when a rule fires. Returns the sent text, or null.
+     * Greeting/away have no companion wire protocol; this is local only.
+     */
+    public CompletableFuture<String> handleAutomatedReply(String chatJid,
+                                                          boolean inAddressBook) {
+        long nowMs = System.currentTimeMillis();
+        String text = automatedMessages.onIncoming(chatJid, inAddressBook, nowMs,
+            java.time.LocalDateTime.now(), 60_000L);
+        if (text == null) return CompletableFuture.completedFuture(null);
+        return sendText(chatJid, text).thenApply(id -> text);
+    }
+
     public CompletableFuture<BinaryNode> starMessage(String chatJid, String msgId, boolean star) {
         String iqId = newIqId();
         BinaryNode item = new BinaryNode("star", Map.of("jid", chatJid, "id", msgId, "action", star ? "star" : "unstar"), null);
@@ -2380,6 +2720,12 @@ public final class JaWaClient implements AutoCloseable {
 
     CompletableFuture<String> sendGroupMessage(
             String groupJid, Wa.Message msg, List<BinaryNode> extraNodes) {
+        return sendGroupMessage(groupJid, msg, extraNodes, Map.of());
+    }
+
+    CompletableFuture<String> sendGroupMessage(
+            String groupJid, Wa.Message msg, List<BinaryNode> extraNodes,
+            Map<String, String> extraAttrs) {
         final Wa.Message outboundMsg = prepareOutbound(groupJid,
             wrapEphemeralIfNeeded(groupJid, msg));
         GroupListQuery.GroupInfo cached = groupCache.get(groupJid);
@@ -2427,7 +2773,8 @@ public final class JaWaClient implements AutoCloseable {
                         GroupSender.Result result =
                             GroupSender.buildStanza(
                                 protocolStore, senderKeyStore, creds, msgId,
-                                groupJid, allDeviceJids, outboundMsg, extras);
+                                groupJid, allDeviceJids, outboundMsg, extras,
+                                extraAttrs);
                         if (result.phash() != null && !result.phash().isEmpty()) {
                             groupPhashMap.put(groupJid, result.phash());
                         }
@@ -2942,6 +3289,15 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String> sendRevoke(
             MessageReceiver.Decoded target) {
+        if (target.isPersonalStatus()) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException(
+                "deleting a personal status needs the original audience: use deleteStatus(msgId, audienceJids)"));
+        }
+        if (target.isGroupStatus() && target.groupJid() != null) {
+            boolean own = isOwnSender(target.senderJid());
+            return deleteGroupStatus(target.groupJid(), target.msgId(),
+                target.senderJid(), own);
+        }
         String chatJid = target.groupJid() != null ? target.groupJid() : target.senderJid();
         if (!chatJid.endsWith("@g.us")) {
             Jid j = Jid.parse(chatJid);
@@ -3531,6 +3887,20 @@ public final class JaWaClient implements AutoCloseable {
             return true;
         }
 
+        if ("status".equals(node.tag())) {
+            StatusMessages.StatusKind kind = StatusMessages.classify(node);
+            if (kind == StatusMessages.StatusKind.PERSONAL
+                    || kind == StatusMessages.StatusKind.GROUP) {
+                handleInboundMessage(node);
+            } else {
+                // Channel Status uses a different plaintext shape. Ack it so
+                // it is not redelivered forever, then surface the raw stanza.
+                sendAck(node);
+                listener.onStanza(node);
+            }
+            return true;
+        }
+
         if (!"iq".equals(node.tag())) return false;
 
         String type = node.attr("type");
@@ -3724,6 +4094,7 @@ public final class JaWaClient implements AutoCloseable {
 
     private static String inboundChatJid(BinaryNode message) {
         String from = message.attr("from");
+        if (StatusMessages.STATUS_BROADCAST_JID.equals(from)) return from;
         if (from != null && from.endsWith("@g.us")) return from;
         String recipient = message.attr("recipient");
         if (recipient != null && !recipient.isBlank()) return recipient;
@@ -4504,9 +4875,29 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     public void sendReadReceipt(MessageReceiver.Decoded target) {
-        String chatJid = target.groupJid() != null ? target.groupJid() : target.senderJid();
-        String senderJid = target.groupJid() != null ? target.senderJid() : null;
-        sendReadReceipt(chatJid, target.msgId(), senderJid);
+        String chatJid = target.chatJid();
+        String senderJid = target.groupJid() != null || target.isPersonalStatus()
+            ? target.senderJid() : null;
+        if (target.isStatus()) {
+            sendStatusReceipt(chatJid, target.msgId(), senderJid, "read");
+        } else {
+            sendReadReceipt(chatJid, target.msgId(), senderJid);
+        }
+    }
+
+    /** Read/played receipt for a personal or group Status post. */
+    public void sendStatusReceipt(String chatJid, String msgId,
+                                  String authorJid, String type) {
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put("id", msgId);
+        attrs.put("type", type == null ? "read" : type);
+        attrs.put("to", chatJid);
+        attrs.put("class", "status");
+        attrs.put("t", Long.toString(System.currentTimeMillis() / 1000));
+        if (authorJid != null && !authorJid.isBlank()) {
+            attrs.put("participant", authorJid);
+        }
+        send(new BinaryNode("receipt", attrs, null));
     }
 
     public void sendPlayedReceipt(String chatJid, String msgId, String senderJid) {
@@ -4613,8 +5004,13 @@ public final class JaWaClient implements AutoCloseable {
         attrs.put("type", type);
         attrs.put("to", chatJid);
         attrs.put("t", Long.toString(System.currentTimeMillis() / 1000));
-        if (senderJid != null && !senderJid.isBlank() && chatJid.endsWith("@g.us")) {
+        if (senderJid != null && !senderJid.isBlank()
+                && (chatJid.endsWith("@g.us")
+                    || StatusMessages.STATUS_BROADCAST_JID.equals(chatJid))) {
             attrs.put("participant", senderJid);
+        }
+        if (StatusMessages.STATUS_BROADCAST_JID.equals(chatJid)) {
+            attrs.put("class", "status");
         }
         BinaryNode receipt;
         if (msgIds.size() == 1) {
@@ -4637,6 +5033,10 @@ public final class JaWaClient implements AutoCloseable {
         Map<String, String> attrs = new LinkedHashMap<>();
         attrs.put("id", id);
         attrs.put("to", from);
+        if ("status".equals(message.tag())
+                || StatusMessages.hasGroupStatusMeta(message)) {
+            attrs.put("class", "status");
+        }
         if (type != null) attrs.put("type", type);
         String participant = message.attr("participant");
         if (participant != null) attrs.put("participant", participant);
@@ -4965,6 +5365,72 @@ public final class JaWaClient implements AutoCloseable {
                 options
             );
         });
+    }
+
+
+    /** Catalog owner addressed by LID when a mapping is known, else as given. */
+    private String catalogOwnerJid(String jid) {
+        String target = jid == null || jid.isBlank()
+            ? (creds != null ? creds.meJid : null)
+            : (jid.contains("@") ? jid : jid + "@s.whatsapp.net");
+        if (target == null) return null;
+        return lidForPn(target).orElse(target);
+    }
+
+    /** Browses one page of a business catalog via MEX (own catalog when jid null). */
+    public CompletableFuture<Catalog> getCatalog(String jid, int limit, String cursor) {
+        String owner = catalogOwnerJid(jid);
+        if (owner == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Not logged in"));
+        }
+        return sendMexQuery(CatalogMex.QUERY_CATALOG,
+            CatalogMex.catalogVars(owner, limit <= 0 ? 10 : limit, cursor))
+            .thenApply(CatalogMex::parseCatalog);
+    }
+
+    public CompletableFuture<Catalog> getCatalog(String jid) {
+        return getCatalog(jid, 10, null);
+    }
+
+    /** Lists a business catalog's collections via MEX (own catalog when jid null). */
+    public CompletableFuture<List<CatalogCollection>> getCollections(String jid, int limit) {
+        String owner = catalogOwnerJid(jid);
+        if (owner == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Not logged in"));
+        }
+        return sendMexQuery(CatalogMex.QUERY_COLLECTIONS,
+            CatalogMex.collectionsVars(owner, limit <= 0 ? 51 : limit, null))
+            .thenApply(CatalogMex::parseCollections);
+    }
+
+    /** Fetches one catalog product via MEX. */
+    public CompletableFuture<CatalogProduct> getCatalogProduct(String jid, String productId) {
+        String owner = catalogOwnerJid(jid);
+        if (owner == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Not logged in"));
+        }
+        return sendMexQuery(CatalogMex.QUERY_PRODUCT,
+            CatalogMex.productVars(owner, productId))
+            .thenApply(CatalogMex::parseProduct);
+    }
+
+    /** Fetches one catalog collection (with its products) via MEX. */
+    public CompletableFuture<CatalogCollection> getCatalogCollection(
+            String jid, String collectionId, int limit, String cursor) {
+        String owner = catalogOwnerJid(jid);
+        if (owner == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Not logged in"));
+        }
+        return sendMexQuery(CatalogMex.QUERY_SINGLE_COLLECTION,
+            CatalogMex.singleCollectionVars(owner, collectionId,
+                limit <= 0 ? 51 : limit, cursor))
+            .thenApply(CatalogMex::parseSingleCollection);
+    }
+
+    /** Edits the own business profile with a delta {@code w:biz} IQ. */
+    public CompletableFuture<BinaryNode> updateBusinessProfile(
+            BusinessStanzas.EditProfile edit) {
+        return sendIqAsync(BusinessStanzas.editBusinessProfileIq(newIqId(), edit));
     }
 
     public CompletableFuture<BusinessMessageLinkTarget> resolveBusinessMessageLink(String codeOrUrl) {

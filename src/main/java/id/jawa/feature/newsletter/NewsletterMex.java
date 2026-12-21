@@ -335,7 +335,7 @@ public final class NewsletterMex {
 
     // ---- minimal JSON parser (objects/arrays/strings/numbers/bools/null) ----
 
-    static Map<String, Object> parseObject(String json) {
+    public static Map<String, Object> parseObject(String json) {
         if (json == null || json.isBlank()) return null;
         try {
             Object value = new JsonParser(json).parseValue();
@@ -351,16 +351,16 @@ public final class NewsletterMex {
     }
 
     @SuppressWarnings("unchecked")
-    static Map<String, Object> map(Object value) {
+    public static Map<String, Object> map(Object value) {
         return value instanceof Map ? (Map<String, Object>) value : null;
     }
 
     @SuppressWarnings("unchecked")
-    static List<Object> list(Object value) {
+    public static List<Object> list(Object value) {
         return value instanceof List ? (List<Object>) value : List.of();
     }
 
-    static String str(Object value) {
+    public static String str(Object value) {
         if (value == null) return null;
         if (value instanceof String s) return s;
         if (value instanceof Number n) {
@@ -370,7 +370,7 @@ public final class NewsletterMex {
         return String.valueOf(value);
     }
 
-    static long num(Object value) {
+    public static long num(Object value) {
         if (value instanceof Number n) return n.longValue();
         if (value instanceof String s) {
             try {

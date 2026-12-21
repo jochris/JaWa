@@ -30,7 +30,7 @@ public final class PrivacyService {
     /**
      * Updates an individual privacy category setting.
      *
-     * @param category Privacy category name ("last", "online", "profile", "status", "readreceipts", "calladd")
+     * @param category Privacy category name ("last", "online", "profile", "status" for About text, "readreceipts", "calladd")
      * @param value Target visibility level ("all", "contacts", "contact_blacklist", "none")
      * @return CompletableFuture completing when updated
      */
@@ -55,6 +55,16 @@ public final class PrivacyService {
      */
     public CompletableFuture<List<StatusPrivacy>> getStatusPrivacy() {
         return client.getStatusPrivacy();
+    }
+
+    /**
+     * Sets who can view Status updates: contacts, whitelist, or blacklist.
+     * This is separate from the general privacy category named "status",
+     * which controls About-text visibility.
+     */
+    public CompletableFuture<Void> setStatusPrivacy(
+            String type, List<String> userJids) {
+        return client.setStatusPrivacy(type, userJids);
     }
 
     /**

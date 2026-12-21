@@ -3,6 +3,7 @@ package id.jawa.feature.messaging;
 
 import com.google.protobuf.InvalidProtocolBufferException;
 import id.jawa.feature.bot.RichMessage;
+import id.jawa.feature.status.StatusMessages;
 import id.jawa.protocol.codec.BinaryNode;
 import id.jawa.proto.Wa;
 import id.jawa.domain.model.Jid;
@@ -44,7 +45,18 @@ public final class MessageReceiver {
     public record Decoded(String senderJid, String groupJid, String msgId, String encType,
                           Wa.Message message, String text, InteractiveResponse interactive,
                           long timestamp, DecryptedAddon addon,
-                          String unavailableRequestId, int retryCount) {
+                          String unavailableRequestId, int retryCount,
+                          StatusMessages.StatusKind statusKind,
+                          boolean groupStatus, boolean statusMention,
+                          boolean statusSessionScope) {
+        public Decoded(String senderJid, String groupJid, String msgId, String encType,
+                       Wa.Message message, String text, InteractiveResponse interactive,
+                       long timestamp, DecryptedAddon addon,
+                       String unavailableRequestId, int retryCount) {
+            this(senderJid, groupJid, msgId, encType, message, text, interactive,
+                timestamp, addon, unavailableRequestId, retryCount,
+                StatusMessages.StatusKind.NONE, false, false, false);
+        }
         public Decoded(String senderJid, String groupJid, String msgId, String encType,
                        Wa.Message message, String text, InteractiveResponse interactive,
                        long timestamp, DecryptedAddon addon) {
@@ -73,12 +85,28 @@ public final class MessageReceiver {
             }
             return new Decoded(senderJid, groupJid, msgId, encType, message,
                 addonText, interactive, timestamp, decryptedAddon,
-                unavailableRequestId, retryCount);
+                unavailableRequestId, retryCount, statusKind, groupStatus,
+                statusMention, statusSessionScope);
         }
 
-        /** Chat JID this message belongs to (group or DM sender). */
+        /** Chat JID this message belongs to (group, Status, or DM sender). */
         public String chatJid() {
+            if (statusKind == StatusMessages.StatusKind.PERSONAL) {
+                return StatusMessages.STATUS_BROADCAST_JID;
+            }
             return groupJid != null ? groupJid : senderJid;
+        }
+
+        public boolean isStatus() {
+            return statusKind != StatusMessages.StatusKind.NONE;
+        }
+
+        public boolean isPersonalStatus() {
+            return statusKind == StatusMessages.StatusKind.PERSONAL;
+        }
+
+        public boolean isGroupStatus() {
+            return groupStatus || statusKind == StatusMessages.StatusKind.GROUP;
         }
 
         /** Parsed AI rich response, empty when this is not a rich message. */
@@ -113,8 +141,12 @@ public final class MessageReceiver {
             throw new DecryptException("message has no from/participant attr");
         }
 
-        boolean isGroup = participant != null && from != null && !from.equals(participant);
+        StatusMessages.StatusKind statusKind = StatusMessages.classify(messageStanza);
+        boolean personalStatus = statusKind == StatusMessages.StatusKind.PERSONAL;
+        boolean isGroup = !personalStatus && participant != null && from != null
+            && !from.equals(participant);
         String groupJid = isGroup ? from : null;
+        boolean statusSessionScope = StatusMessages.hasStatusSessionScope(messageStanza);
 
         // sender_pn/participant_pn are unauthenticated stanza attributes here.
         // JaWaClient learns them only after this message decrypts successfully,
@@ -122,7 +154,10 @@ public final class MessageReceiver {
 
         BinaryNode enc = findEnc(messageStanza);
         if (enc == null) {
-            return new Decoded(senderJidStr, groupJid, msgId, null, null, null, null, timestamp);
+            return new Decoded(senderJidStr, groupJid, msgId, null, null, null, null,
+                timestamp, null, null, 0, statusKind,
+                statusKind == StatusMessages.StatusKind.GROUP, false,
+                statusSessionScope);
         }
 
         String encType = enc.attr("type");
@@ -137,19 +172,28 @@ public final class MessageReceiver {
             throw new DecryptException("malformed sender JID: " + senderJidStr);
         }
         SignalProtocolAddress senderAddr = SessionBootstrap.addressFor(senderJid);
+        // Newer clients split pairwise Status sessions from DM sessions.
+        // Namespace only the pairwise ratchet; sender-key identity remains
+        // the author address used by skmsg decryption below.
+        SignalProtocolAddress pairwiseAddr = statusSessionScope
+            ? new SignalProtocolAddress("status:" + senderAddr.getName(),
+                senderAddr.getDeviceId())
+            : senderAddr;
 
         byte[] padded;
         try {
             padded = switch (encType) {
-                case "pkmsg" -> new SessionCipher(signalStore, senderAddr)
+                case "pkmsg" -> new SessionCipher(signalStore, pairwiseAddr)
                     .decrypt(new PreKeySignalMessage(ciphertext));
-                case "msg"   -> new SessionCipher(signalStore, senderAddr)
+                case "msg"   -> new SessionCipher(signalStore, pairwiseAddr)
                     .decrypt(new SignalMessage(ciphertext));
                 case "skmsg" -> {
-                    if (groupJid == null) {
+                    String senderKeyChat = personalStatus
+                        ? StatusMessages.STATUS_BROADCAST_JID : groupJid;
+                    if (senderKeyChat == null) {
                         throw new DecryptException("skmsg without group JID");
                     }
-                    SenderKeyName name = new SenderKeyName(groupJid, senderAddr);
+                    SenderKeyName name = new SenderKeyName(senderKeyChat, senderAddr);
                     yield new GroupCipher(senderKeyStore, name).decrypt(ciphertext);
                 }
                 default      -> throw new DecryptException("unsupported enc type: " + encType);
@@ -173,6 +217,8 @@ public final class MessageReceiver {
             processSkdm(message.getSenderKeyDistributionMessage(), senderAddr, senderKeyStore);
         }
 
+        boolean groupStatusPayload = StatusMessages.isGroupStatusPayload(message);
+        boolean statusMentionPayload = StatusMessages.isStatusMention(message);
         boolean unwrapped = true;
         while (unwrapped) {
             unwrapped = false;
@@ -197,6 +243,16 @@ public final class MessageReceiver {
             } else if (message.hasBotForwardedMessage() && message.getBotForwardedMessage().hasMessage()) {
                 message = message.getBotForwardedMessage().getMessage();
                 unwrapped = true;
+            } else if (StatusMessages.isGroupStatusPayload(message)
+                    || message.hasStatusMentionMessage()
+                    || message.hasGroupStatusMentionMessage()) {
+                Wa.Message inner = StatusMessages.unwrapStatusWrapper(message);
+                if (inner == message) {
+                    unwrapped = false;
+                } else {
+                    message = inner;
+                    unwrapped = true;
+                }
             } else if (message.hasEditedMessage() && message.getEditedMessage().hasMessage()) {
                 // Keep the editedMessage wrapper: its inner protocol message
                 // carries the edit target. Only unwrap for text extraction
@@ -213,8 +269,14 @@ public final class MessageReceiver {
             groupJid != null ? " in group " + groupJid : "",
             encType, text != null ? "yes" : "no",
             interactive != null ? interactive.kind() + "/" + interactive.selectedId() : "no");
+        StatusMessages.StatusKind effectiveKind = statusKind;
+        if (effectiveKind == StatusMessages.StatusKind.NONE && groupStatusPayload) {
+            effectiveKind = StatusMessages.StatusKind.GROUP;
+        }
         return new Decoded(senderJidStr, groupJid, msgId, encType, message, text,
-            interactive, timestamp, null, null, retryCount);
+            interactive, timestamp, null, null, retryCount, effectiveKind,
+            groupStatusPayload || effectiveKind == StatusMessages.StatusKind.GROUP,
+            statusMentionPayload, statusSessionScope);
     }
 
     /** Extracts plain text from a message, unwrapping common containers. */
@@ -239,16 +301,26 @@ public final class MessageReceiver {
         String remote = key.hasRemoteJid() ? key.getRemoteJid() : null;
         String id = key.hasId() ? key.getId() : null;
         if (remote == null || id == null) return java.util.Optional.empty();
+        boolean personalStatus = StatusMessages.STATUS_BROADCAST_JID.equals(remote);
         boolean group = remote.endsWith("@g.us");
         String participant = key.hasParticipant() ? key.getParticipant()
             : (info.hasParticipant() ? info.getParticipant() : null);
-        String sender = group && participant != null ? participant : remote;
-        Wa.Message message = info.getMessage();
+        String sender = (group || personalStatus) && participant != null
+            ? participant : remote;
+        Wa.Message rawMessage = info.getMessage();
+        boolean groupStatusPayload = StatusMessages.isGroupStatusPayload(rawMessage);
+        boolean statusMentionPayload = StatusMessages.isStatusMention(rawMessage);
+        Wa.Message message = StatusMessages.unwrapStatusWrapper(rawMessage);
         long timestamp = info.hasMessageTimestamp() ? info.getMessageTimestamp() : 0L;
+        StatusMessages.StatusKind kind = personalStatus
+            ? StatusMessages.StatusKind.PERSONAL
+            : groupStatusPayload ? StatusMessages.StatusKind.GROUP
+            : StatusMessages.StatusKind.NONE;
         return java.util.Optional.of(new Decoded(sender, group ? remote : null, id,
             null, message, extractText(message), parseInteractive(
                 MessageSecretManager.unwrap(message)), timestamp, null,
-            unavailableRequestId, 0));
+            unavailableRequestId, 0, kind, groupStatusPayload,
+            statusMentionPayload, false));
     }
 
     private static InteractiveResponse parseInteractive(Wa.Message message) {
