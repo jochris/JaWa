@@ -20,14 +20,14 @@ Import `JaWa` as a dependency into your Java project:
 <dependency>
     <groupId>io.github.jochris</groupId>
     <artifactId>JaWa</artifactId>
-    <version>0.0.6</version>
+    <version>0.0.7</version>
 </dependency>
 ```
 
 ### Gradle
 
 ```groovy
-implementation 'io.github.jochris:JaWa:0.0.6'
+implementation 'io.github.jochris:JaWa:0.0.7'
 ```
 
 ---
