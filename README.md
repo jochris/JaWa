@@ -1855,7 +1855,10 @@ Polls pick their slot like WhatsApp Web: plain polls ride
 an end time, hidden voter names, or add-option
 `pollCreationMessageV6`. Image polls are V3 creations with
 `pollContentType=IMAGE`, per-option wire hashes, and one associated
-`pollCreationOptionImageMessage` child per option. Calendar events carry
+`pollCreationOptionImageMessage` child per option. Option uploads may
+finish out of order, but the poll options and their associated image
+children are always built and sent in the caller's input order, with
+each child's `messageIndex` matching its option position. Calendar events carry
 a message secret so encrypted RSVPs decrypt into `decoded.addon()`.
 
 ```java

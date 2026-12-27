@@ -225,6 +225,43 @@ class InteractiveMessagesTest {
         assertThat(MessageReceiver.extractText(add)).isEqualTo("[Poll option] Coffee");
     }
 
+
+    @Test
+    void imagePollOrderingKeepsNamesHashesAndChildIndexesAligned() {
+        List<String> names = List.of("Merah", "Hijau", "Biru", "Kuning");
+        List<InteractiveMessages.ImagePollOption> options = new java.util.ArrayList<>();
+        for (int i = 0; i < names.size(); i++) {
+            byte[] hash = new byte[32];
+            java.util.Arrays.fill(hash, (byte) (i + 1));
+            options.add(new InteractiveMessages.ImagePollOption(names.get(i),
+                Wa.Message.ImageMessage.newBuilder()
+                    .setFileSha256(com.google.protobuf.ByteString.copyFrom(hash))
+                    .setCaption(names.get(i))
+                    .build()));
+        }
+        Wa.Message poll = InteractiveMessages.imagePollMessage(
+            "Warna apa?", options, 1);
+        var creation = poll.getPollCreationMessageV3();
+        assertThat(creation.getOptionsList())
+            .extracting(Wa.Message.PollCreationMessage.Option::getOptionName)
+            .containsExactlyElementsOf(names);
+        for (int i = 0; i < names.size(); i++) {
+            byte[] hash = new byte[32];
+            java.util.Arrays.fill(hash, (byte) (i + 1));
+            assertThat(creation.getOptions(i).getOptionHash()).isEqualTo(
+                InteractiveMessages.imageOptionHash(names.get(i), hash));
+            Wa.Message child = InteractiveMessages.imagePollOptionMessage(
+                "6281@s.whatsapp.net", "6281@s.whatsapp.net", "POLL-ORDER",
+                true, i, options.get(i).image());
+            var inner = child.getPollCreationOptionImageMessage().getMessage();
+            assertThat(inner.getMessageContextInfo().getMessageAssociation()
+                .getMessageIndex()).isEqualTo(i);
+            assertThat(inner.getImageMessage().getCaption()).isEqualTo(names.get(i));
+            assertThat(inner.getImageMessage().getFileSha256().toByteArray())
+                .isEqualTo(hash);
+        }
+    }
+
     @Test
     void eventAndRsvpRoundTrip() {
         byte[] secret = new byte[32];

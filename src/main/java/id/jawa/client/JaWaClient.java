@@ -2367,7 +2367,7 @@ public final class JaWaClient implements AutoCloseable {
                 futures.toArray(new CompletableFuture<?>[0]))
             .thenCompose(v -> {
                 List<InteractiveMessages.ImagePollOption> built =
-                    futures.stream().map(CompletableFuture::join).toList();
+                    joinInOrder(futures);
                 return sendMessage(chatJid, InteractiveMessages.imagePollMessage(
                         name, built, selectableCount))
                     .thenCompose(pollMsgId -> {
@@ -2385,6 +2385,11 @@ public final class JaWaClient implements AutoCloseable {
                         return chain;
                     });
             });
+    }
+
+
+    static <T> List<T> joinInOrder(List<CompletableFuture<T>> futures) {
+        return futures.stream().map(CompletableFuture::join).toList();
     }
 
     /** Adds one option to an existing poll that allows additions. */

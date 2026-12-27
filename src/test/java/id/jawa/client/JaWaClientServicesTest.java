@@ -423,4 +423,25 @@ class JaWaClientServicesTest {
         byte[] downloadedDecoded = MediaDownloader.download(decoded);
         assertThat(downloadedDecoded).isNull();
     }
+
+    @Test
+    void joinInOrderIgnoresCompletionOrder() {
+        java.util.List<java.util.concurrent.CompletableFuture<String>> futures =
+            java.util.List.of(
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try { Thread.sleep(60); } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return "first";
+                }),
+                java.util.concurrent.CompletableFuture.completedFuture("second"),
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                    try { Thread.sleep(20); } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return "third";
+                }));
+        assertThat(JaWaClient.joinInOrder(futures))
+            .containsExactly("first", "second", "third");
+    }
 }
