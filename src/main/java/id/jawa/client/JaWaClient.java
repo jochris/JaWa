@@ -3611,6 +3611,43 @@ public final class JaWaClient implements AutoCloseable {
             : sendDmMessage(chatJid, MessageEncoder.viewOnce(msg));
     }
 
+    public CompletableFuture<String> sendGalaxyMessage(
+            String chatJid,
+            String body,
+            String footer,
+            InteractiveMessages.GalaxyFlow flow) {
+        Wa.Message msg = InteractiveMessages.galaxyMessage(body, footer, flow);
+        return chatJid.endsWith("@g.us")
+            ? sendGroupMessage(chatJid, msg)
+            : sendDmMessage(chatJid, MessageEncoder.viewOnce(msg));
+    }
+
+    public CompletableFuture<String> sendGalaxyMessage(
+            String chatJid,
+            String body,
+            String footer,
+            InteractiveMessages.GalaxyFlow flow,
+            byte[] headerImageBytes,
+            String mimetype) {
+        if (headerImageBytes == null || headerImageBytes.length == 0) {
+            return sendGalaxyMessage(chatJid, body, footer, flow);
+        }
+        return encryptAndUpload(headerImageBytes, MediaCrypto.MediaType.IMAGE)
+            .thenCompose(u -> {
+                Wa.Message inner = MessageEncoder.imageMessage(
+                    u.upload().url(), u.upload().directPath(), u.mediaKey(),
+                    u.enc().fileSha256(), u.enc().fileEncSha256(),
+                    headerImageBytes.length,
+                    mimetype == null || mimetype.isBlank() ? "image/jpeg" : mimetype,
+                    null);
+                Wa.Message msg = InteractiveMessages.galaxyMessage(
+                    body, footer, flow, inner.getImageMessage());
+                return chatJid.endsWith("@g.us")
+                    ? sendGroupMessage(chatJid, msg)
+                    : sendDmMessage(chatJid, MessageEncoder.viewOnce(msg));
+            });
+    }
+
     public record CarouselCardInput(
         String title,
         String caption,

@@ -10,6 +10,7 @@ import id.jawa.protocol.codec.BinaryNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -86,6 +87,59 @@ class InteractiveMessagesTest {
         assertThat(cta.paramsJson()).contains("\"business_phone_number\":\"62812\"");
         var msg = InteractiveMessages.catalogMessageButton("Lihat", "62812@s.whatsapp.net");
         assertThat(msg.name()).isEqualTo("catalog_message");
+    }
+
+    @Test
+    void galaxyMessageCarriesFlowButton() {
+        var flow = InteractiveMessages.GalaxyFlow.navigate(
+            "1307913409923914", "1:1307913409923914:abc",
+            "Rate experience", "QUESTION_ONE", Map.of("user_id", "123"));
+        Wa.Message msg = InteractiveMessages.galaxyMessage(
+            "bot ini menggunakan original base polosan dari github",
+            "vandebry10-star/wesker-bot", flow);
+        var interactive = msg.getInteractiveMessage();
+        assertThat(interactive.getBody().getText()).contains("original base");
+        assertThat(interactive.getFooter().getText())
+            .isEqualTo("vandebry10-star/wesker-bot");
+        var buttons = interactive.getNativeFlowMessage().getButtonsList();
+        assertThat(buttons).hasSize(1);
+        assertThat(buttons.get(0).getName()).isEqualTo("galaxy_message");
+        assertThat(buttons.get(0).getButtonParamsJson())
+            .contains("\"mode\":\"published\"")
+            .contains("\"flow_message_version\":\"3\"")
+            .contains("\"flow_id\":\"1307913409923914\"")
+            .contains("\"flow_cta\":\"Rate experience\"")
+            .contains("\"flow_action\":\"navigate\"")
+            .contains("\"screen\":\"QUESTION_ONE\"")
+            .contains("\"user_id\":\"123\"")
+            .contains("\"flow_name\":\"Rate experience\"");
+        assertThat(BizNode.buildIfNeeded(MessageEncoder.viewOnce(msg)))
+            .isNotNull();
+
+        var header = Wa.Message.ImageMessage.newBuilder()
+            .setMimetype("image/jpeg").build();
+        Wa.Message withHeader = InteractiveMessages.galaxyMessage(
+            "body", null,
+            InteractiveMessages.GalaxyFlow.dataExchange("1", "tok", "Open"),
+            header);
+        assertThat(withHeader.getInteractiveMessage().getHeader()
+            .getHasMediaAttachment()).isTrue();
+        assertThat(withHeader.getInteractiveMessage().getHeader()
+            .hasImageMessage()).isTrue();
+        assertThat(withHeader.getInteractiveMessage()
+            .getNativeFlowMessage().getButtons(0).getButtonParamsJson())
+            .contains("\"flow_action\":\"data_exchange\"")
+            .doesNotContain("flow_action_payload");
+
+        assertThatThrownBy(() -> new InteractiveMessages.GalaxyFlow(
+            "", "tok", "Open"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> InteractiveMessages.GalaxyFlow.navigate(
+            "1", "tok", "Open", ""))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> InteractiveMessages.galaxyMessage(
+            "", null, flow))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

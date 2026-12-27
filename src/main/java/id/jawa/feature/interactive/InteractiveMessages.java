@@ -9,6 +9,7 @@ import id.jawa.protocol.crypto.Sha256;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 
 /**
@@ -108,6 +109,141 @@ public final class InteractiveMessages {
             "{\"display_text\":\"" + escape(displayText)
             + "\",\"business_phone_number\":\"" + escape(bareUser(businessJid))
             + "\"}");
+    }
+
+    public record GalaxyFlow(String flowId, String flowToken, String cta,
+                             String mode, String messageVersion, String action,
+                             String screen, Map<String, String> screenParams,
+                             String flowName, String flowJsonVersion,
+                             String dataApiVersion, String dataApiProtocol,
+                             List<String> categories) {
+        public GalaxyFlow {
+            if (flowId == null || flowId.isBlank()) {
+                throw new IllegalArgumentException("flowId is required");
+            }
+            if (flowToken == null || flowToken.isBlank()) {
+                throw new IllegalArgumentException("flowToken is required");
+            }
+            if (cta == null || cta.isBlank()) {
+                throw new IllegalArgumentException("flow cta is required");
+            }
+            mode = mode == null || mode.isBlank() ? "published" : mode;
+            if (!mode.equals("published") && !mode.equals("draft")) {
+                throw new IllegalArgumentException("flow mode must be published or draft");
+            }
+            messageVersion = messageVersion == null || messageVersion.isBlank()
+                ? "3" : messageVersion;
+            action = action == null || action.isBlank() ? "navigate" : action;
+            if (!action.equals("navigate") && !action.equals("data_exchange")) {
+                throw new IllegalArgumentException(
+                    "flow action must be navigate or data_exchange");
+            }
+            screenParams = screenParams == null ? Map.of() : Map.copyOf(screenParams);
+            flowName = flowName == null || flowName.isBlank() ? cta : flowName;
+            flowJsonVersion = flowJsonVersion == null || flowJsonVersion.isBlank()
+                ? "201" : flowJsonVersion;
+            dataApiVersion = dataApiVersion == null || dataApiVersion.isBlank()
+                ? "v2" : dataApiVersion;
+            dataApiProtocol = dataApiProtocol == null || dataApiProtocol.isBlank()
+                ? "v2" : dataApiProtocol;
+            categories = categories == null ? List.of() : List.copyOf(categories);
+        }
+
+        public GalaxyFlow(String flowId, String flowToken, String cta) {
+            this(flowId, flowToken, cta, null, null, null, null, null,
+                null, null, null, null, null);
+        }
+
+        public static GalaxyFlow navigate(String flowId, String flowToken,
+                                          String cta, String screen) {
+            return navigate(flowId, flowToken, cta, screen, null);
+        }
+
+        public static GalaxyFlow navigate(String flowId, String flowToken,
+                                          String cta, String screen,
+                                          Map<String, String> screenParams) {
+            if (screen == null || screen.isBlank()) {
+                throw new IllegalArgumentException("flow screen is required");
+            }
+            return new GalaxyFlow(flowId, flowToken, cta, null, null,
+                "navigate", screen, screenParams, null, null, null, null, null);
+        }
+
+        public static GalaxyFlow dataExchange(String flowId, String flowToken,
+                                              String cta) {
+            return new GalaxyFlow(flowId, flowToken, cta, null, null,
+                "data_exchange", null, null, null, null, null, null, null);
+        }
+
+        public GalaxyFlow withMode(String mode) {
+            return new GalaxyFlow(flowId, flowToken, cta, mode, messageVersion,
+                action, screen, screenParams, flowName, flowJsonVersion,
+                dataApiVersion, dataApiProtocol, categories);
+        }
+
+        public String paramsJson() {
+            StringBuilder b = new StringBuilder("{");
+            b.append("\"mode\":\"").append(escape(mode)).append("\",");
+            b.append("\"flow_message_version\":\"")
+                .append(escape(messageVersion)).append("\",");
+            b.append("\"flow_token\":\"").append(escape(flowToken)).append("\",");
+            b.append("\"flow_id\":\"").append(escape(flowId)).append("\",");
+            b.append("\"flow_cta\":\"").append(escape(cta)).append("\",");
+            b.append("\"flow_action\":\"").append(escape(action)).append("\"");
+            if (screen != null && !screen.isBlank()) {
+                b.append(",\"flow_action_payload\":{\"screen\":\"")
+                    .append(escape(screen)).append("\"");
+                if (!screenParams.isEmpty()) {
+                    b.append(",\"data\":{");
+                    boolean first = true;
+                    for (Map.Entry<String, String> e : screenParams.entrySet()) {
+                        if (!first) b.append(",");
+                        first = false;
+                        b.append("\"").append(escape(e.getKey())).append("\":\"")
+                            .append(escape(e.getValue())).append("\"");
+                    }
+                    b.append("}");
+                }
+                b.append("}");
+            }
+            b.append(",\"flow_metadata\":{");
+            b.append("\"flow_json_version\":\"")
+                .append(escape(flowJsonVersion)).append("\",");
+            b.append("\"data_api_protocol\":\"")
+                .append(escape(dataApiProtocol)).append("\",");
+            b.append("\"flow_name\":\"").append(escape(flowName)).append("\",");
+            b.append("\"data_api_version\":\"")
+                .append(escape(dataApiVersion)).append("\",");
+            b.append("\"categories\":[");
+            for (int i = 0; i < categories.size(); i++) {
+                if (i > 0) b.append(",");
+                b.append("\"").append(escape(categories.get(i))).append("\"");
+            }
+            b.append("]}}");
+            return b.toString();
+        }
+    }
+
+    public static MessageEncoder.CtaButton galaxyButton(GalaxyFlow flow) {
+        if (flow == null) {
+            throw new IllegalArgumentException("flow is required");
+        }
+        return new MessageEncoder.CtaButton("galaxy_message", flow.paramsJson());
+    }
+
+    public static Wa.Message galaxyMessage(String body, String footer,
+                                           GalaxyFlow flow) {
+        return galaxyMessage(body, footer, flow, null);
+    }
+
+    public static Wa.Message galaxyMessage(String body, String footer,
+                                           GalaxyFlow flow,
+                                           Wa.Message.ImageMessage headerImage) {
+        if (body == null || body.isBlank()) {
+            throw new IllegalArgumentException("galaxy message body is required");
+        }
+        return MessageEncoder.interactiveCtaButtons(body, footer,
+            List.of(galaxyButton(flow)), headerImage);
     }
 
     private static String bareUser(String jid) {

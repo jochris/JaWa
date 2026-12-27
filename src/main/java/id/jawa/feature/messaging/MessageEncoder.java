@@ -374,6 +374,12 @@ public final class MessageEncoder {
 
     public static Wa.Message interactiveCtaButtons(String body, String footer,
                                                    List<CtaButton> buttons) {
+        return interactiveCtaButtons(body, footer, buttons, null);
+    }
+
+    public static Wa.Message interactiveCtaButtons(String body, String footer,
+                                                   List<CtaButton> buttons,
+                                                   Wa.Message.ImageMessage headerImage) {
         Wa.Message.InteractiveMessage.NativeFlowMessage.Builder nf =
             Wa.Message.InteractiveMessage.NativeFlowMessage.newBuilder()
                 .setMessageVersion(1);
@@ -386,6 +392,12 @@ public final class MessageEncoder {
         Wa.Message.InteractiveMessage.Builder im = Wa.Message.InteractiveMessage.newBuilder()
             .setBody(Wa.Message.InteractiveMessage.Body.newBuilder().setText(body).build())
             .setNativeFlowMessage(nf.build());
+        if (headerImage != null) {
+            im.setHeader(Wa.Message.InteractiveMessage.Header.newBuilder()
+                .setHasMediaAttachment(true)
+                .setImageMessage(headerImage)
+                .build());
+        }
         if (footer != null && !footer.isEmpty()) {
             im.setFooter(Wa.Message.InteractiveMessage.Footer.newBuilder().setText(footer).build());
         }

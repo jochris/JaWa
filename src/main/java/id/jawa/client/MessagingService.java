@@ -417,6 +417,18 @@ public final class MessagingService {
         return client.sendCtaButtons(chatJid, body, footer, buttons);
     }
 
+    public CompletableFuture<String> sendGalaxyMessage(String chatJid, String body, String footer,
+                                                       InteractiveMessages.GalaxyFlow flow) {
+        return client.sendGalaxyMessage(chatJid, body, footer, flow);
+    }
+
+    public CompletableFuture<String> sendGalaxyMessage(String chatJid, String body, String footer,
+                                                       InteractiveMessages.GalaxyFlow flow,
+                                                       byte[] headerImageBytes, String mimetype) {
+        return client.sendGalaxyMessage(chatJid, body, footer, flow,
+            headerImageBytes, mimetype);
+    }
+
     /**
      * Sends interactive quick reply buttons.
      *

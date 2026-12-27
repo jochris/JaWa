@@ -1993,6 +1993,22 @@ The offer acknowledgement relay allocation is parsed and delivered through `List
 
 ---
 
+### 35. Galaxy Message (WhatsApp Flows)
+
+A galaxy message is an interactive native-flow message whose single `galaxy_message` button opens a WhatsApp Flow form, the shape behind buttons such as Rate experience. The flow itself lives at Meta, so the caller supplies the published flow id and flow token from WhatsApp Business Manager, the button call to action, and either a navigate action with its first screen and screen parameters or a data-exchange action. Mode, flow message version, and the flow metadata fields carry the defaults current clients send and can be overridden through the full `GalaxyFlow` record. An optional image header rides above the body, uploaded and encrypted like other interactive media. Tapping the button only opens the form when the flow id and token belong to a real published flow, a made-up pair renders the button and then errors inside WhatsApp.
+
+| Method | Description |
+| :--- | :--- |
+| `client.sendGalaxyMessage(chatJid, body, footer, flow)` | Send a galaxy message with an `InteractiveMessages.GalaxyFlow`. |
+| `client.sendGalaxyMessage(chatJid, body, footer, flow, headerImageBytes, mimetype)` | The same with an image header above the body. |
+| `client.messages().sendGalaxyMessage(...)` | The same operations through the messaging sub-service. |
+| `InteractiveMessages.GalaxyFlow.navigate(flowId, flowToken, cta, screen)` | Flow opening on a named first screen, optionally with screen parameters. |
+| `InteractiveMessages.GalaxyFlow.dataExchange(flowId, flowToken, cta)` | Flow starting with a data-exchange action. |
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.
