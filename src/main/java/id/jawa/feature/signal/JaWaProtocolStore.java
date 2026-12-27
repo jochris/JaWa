@@ -33,6 +33,10 @@ public final class JaWaProtocolStore extends InMemorySignalProtocolStore {
         }
     }
 
+    public FileSessionStorage sessionStorage() {
+        return sessionStorage;
+    }
+
     @Override
     public SessionRecord loadSession(SignalProtocolAddress address) {
         return sessionStorage != null ? sessionStorage.get(address) : super.loadSession(address);

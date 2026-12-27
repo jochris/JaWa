@@ -30,10 +30,22 @@ public final class PreKeyBundleFetcher {
                 "to",    "@" + Jid.SERVER_WHATSAPP,
                 "id",    iqId
             ),
-            List.of(new BinaryNode("key", Map.of(), userNodes)));
+            List.of(new BinaryNode("key", Map.of("pqsupport", "true"), userNodes)));
     }
 
-    public record FetchedBundle(Jid address, PreKeyBundle bundle) {}
+    public record FetchedBundle(Jid address, PreKeyBundle bundle,
+                                Integer kyberPreKeyId, byte[] kyberPreKey,
+                                byte[] kyberPreKeySignature) {
+        public FetchedBundle(Jid address, PreKeyBundle bundle) {
+            this(address, bundle, null, null, null);
+        }
+
+        public boolean hasKyberPreKey() {
+            return kyberPreKeyId != null && kyberPreKey != null
+                && kyberPreKey.length == MlKem1024.PUBLIC_KEY_BYTES
+                && kyberPreKeySignature != null && kyberPreKeySignature.length == 64;
+        }
+    }
 
     public static List<FetchedBundle> parseResponse(BinaryNode resultIq) {
         Objects.requireNonNull(resultIq, "resultIq");
@@ -91,7 +103,11 @@ public final class PreKeyBundleFetcher {
             PreKeyBundle bundle = new PreKeyBundle(
                 registrationId, jid.device(), preKeyId, peerPreKey,
                 signedPreKeyId, peerSignedPreKey, signedPreKeySig, peerIdentity);
-            return new FetchedBundle(jid, bundle);
+            KyberKey kyber = parseKyberKey(keys);
+            return new FetchedBundle(jid, bundle,
+                kyber == null ? null : kyber.id(),
+                kyber == null ? null : kyber.publicKey(),
+                kyber == null ? null : kyber.signature());
         } catch (InvalidKeyException e) {
             throw new IllegalStateException("invalid key in retry bundle for " + requesterJid, e);
         }
@@ -140,10 +156,28 @@ public final class PreKeyBundleFetcher {
                 signedPreKeySig,
                 peerIdentity
             );
-            return new FetchedBundle(jid, bundle);
+            KyberKey kyber = parseKyberKey(user);
+            return new FetchedBundle(jid, bundle,
+                kyber == null ? null : kyber.id(),
+                kyber == null ? null : kyber.publicKey(),
+                kyber == null ? null : kyber.signature());
         } catch (InvalidKeyException e) {
             throw new IllegalStateException("invalid key in bundle for " + jidStr, e);
         }
+    }
+
+    private record KyberKey(int id, byte[] publicKey, byte[] signature) {}
+
+    private static KyberKey parseKyberKey(BinaryNode parent) {
+        BinaryNode node = parent.child("pqkey");
+        if (node == null) node = parent.child("pq");
+        if (node == null) return null;
+        byte[] id = bytes(node.child("id"));
+        byte[] value = bytes(node.child("value"));
+        byte[] signature = bytes(node.child("signature"));
+        if (id == null || value == null || signature == null) return null;
+        if (value.length != MlKem1024.PUBLIC_KEY_BYTES || signature.length != 64) return null;
+        return new KyberKey(decodeUintBE(id), value, signature);
     }
 
     private static byte[] bytes(BinaryNode n) {

@@ -1,7 +1,9 @@
 package id.jawa.feature.signal;
 
 
+import id.jawa.domain.model.AuthCreds;
 import id.jawa.domain.model.Jid;
+import id.jawa.protocol.crypto.Curve25519;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.whispersystems.libsignal.InvalidKeyException;
@@ -23,15 +25,46 @@ public final class SessionBootstrap {
 
     public static List<SignalProtocolAddress> installAll(JaWaProtocolStore store,
                                                          List<PreKeyBundleFetcher.FetchedBundle> bundles) {
+        return installAll(store, null, bundles);
+    }
+
+    public static List<SignalProtocolAddress> installAll(JaWaProtocolStore store,
+                                                         AuthCreds creds,
+                                                         List<PreKeyBundleFetcher.FetchedBundle> bundles) {
         List<SignalProtocolAddress> ok = new ArrayList<>();
         for (var fb : bundles) {
             SignalProtocolAddress addr = addressFor(fb.address());
-            SessionBuilder builder = new SessionBuilder(store, addr);
             try {
+                if (creds != null && fb.hasKyberPreKey()
+                        && Jid.SERVER_LID.equals(fb.address().server())
+                        && store.sessionStorage() != null) {
+                    var bundle = fb.bundle();
+                    PqxdhSession.installOutgoing(store.sessionStorage(), creds, fb.address(),
+                        new PqxdhSession.RemoteBundle(
+                            bundle.getRegistrationId(),
+                            Curve25519.stripType(bundle.getIdentityKey().serialize()),
+                            bundle.getSignedPreKeyId(),
+                            Curve25519.stripType(bundle.getSignedPreKey().serialize()),
+                            bundle.getSignedPreKeySignature(),
+                            bundle.getPreKey() == null ? null : bundle.getPreKeyId(),
+                            bundle.getPreKey() == null ? null
+                                : Curve25519.stripType(bundle.getPreKey().serialize()),
+                            fb.kyberPreKeyId(), fb.kyberPreKey(),
+                            fb.kyberPreKeySignature()));
+                    ok.add(PqxdhSession.addressFor(fb.address()));
+                    LOG.debug("PQXDH session installed for {}", fb.address());
+                    continue;
+                }
+                if (creds != null && Jid.SERVER_LID.equals(fb.address().server())
+                        && store.containsSession(addr)) {
+                    continue;
+                }
+                SessionBuilder builder = new SessionBuilder(store, addr);
                 builder.process(fb.bundle());
                 ok.add(addr);
                 LOG.debug("Session installed for {}", addr);
-            } catch (InvalidKeyException | UntrustedIdentityException e) {
+            } catch (InvalidKeyException | UntrustedIdentityException
+                     | IllegalArgumentException e) {
                 LOG.warn("Failed to install session for {}: {}", addr, e.toString());
             }
         }

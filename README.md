@@ -1943,6 +1943,12 @@ WhatsApp usernames are managed through MEX and looked up through USync. Username
 
 [↑ Back to Feature Directory](#feature-directory)
 
+---
+
+### 32. PQXDH Post-Quantum Sessions
+
+New one-to-one sessions to LID-addressed devices use PQXDH when the fetched pre-key bundle carries a Kyber pre-key. The classic X25519 X3DH secret is combined with an ML-KEM-1024 shared secret, and the resulting version 4 session runs beside the classic session instead of replacing it, so PN-addressed devices, groups, bots, hosted devices, and Status keep using the classic path. JaWa uploads its own signed Kyber last-resort and one-time pre-keys after login, offers the last-resort key in retry receipts, and falls back to a classic session whenever a bundle has no Kyber key. Kyber private keys persist in the signal directory, or in the custom database store when one is configured. No application code changes are needed, sending and receiving stay on the usual message APIs.
+
 [↑ Back to Feature Directory](#feature-directory)
 
 ---

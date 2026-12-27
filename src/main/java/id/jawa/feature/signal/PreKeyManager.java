@@ -1,6 +1,7 @@
 package id.jawa.feature.signal;
 
 import id.jawa.domain.model.AuthCreds;
+import id.jawa.domain.model.KyberPreKey;
 import id.jawa.domain.model.Jid;
 import id.jawa.domain.model.WaConstants;
 import id.jawa.domain.store.SignalKeyStore;
@@ -69,6 +70,37 @@ public final class PreKeyManager {
                 listNode,
                 skey
             ));
+    }
+
+    public static BinaryNode buildKyberSetStanza(String id, List<KyberPreKey> oneTime,
+                                                 KyberPreKey lastResort) {
+        return new BinaryNode("iq",
+            Map.of("xmlns", "encrypt", "type", "set",
+                "to", Jid.SERVER_WHATSAPP, "id", id),
+            List.of(kyberNode("pq_last_resort_key", lastResort),
+                kyberListNode(oneTime)));
+    }
+
+    public static BinaryNode buildKyberAddStanza(String id, List<KyberPreKey> oneTime) {
+        return new BinaryNode("iq",
+            Map.of("xmlns", "encrypt", "type", "set",
+                "to", Jid.SERVER_WHATSAPP, "id", id),
+            List.of(new BinaryNode("op", Map.of("mode", "add"), null),
+                kyberListNode(oneTime)));
+    }
+
+    private static BinaryNode kyberListNode(List<KyberPreKey> keys) {
+        List<BinaryNode> nodes = new ArrayList<>(keys.size());
+        for (KyberPreKey key : keys) nodes.add(kyberNode("key", key));
+        return new BinaryNode("pq_list", Map.of(), nodes);
+    }
+
+    private static BinaryNode kyberNode(String tag, KyberPreKey key) {
+        return new BinaryNode(tag, Map.of(), List.of(
+            new BinaryNode("id", Map.of(), encodeUintBE(key.keyId(), 3)),
+            new BinaryNode("value", Map.of(), key.publicKey()),
+            new BinaryNode("signature", Map.of(), key.signature())
+        ));
     }
 
     public static void markUploaded(AuthCreds creds, Map<Integer, KeyPair25519> uploaded) {

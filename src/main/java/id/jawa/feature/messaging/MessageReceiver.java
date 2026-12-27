@@ -9,7 +9,12 @@ import id.jawa.feature.status.StatusMessages;
 import id.jawa.protocol.codec.BinaryNode;
 import id.jawa.proto.Wa;
 import id.jawa.domain.model.Jid;
+import id.jawa.domain.model.AuthCreds;
 import id.jawa.feature.signal.JaWaProtocolStore;
+import id.jawa.feature.signal.KyberPreKeyStore;
+import id.jawa.feature.signal.PqxdhSession;
+import id.jawa.protocol.crypto.Curve25519;
+import id.jawa.protocol.crypto.KeyPair25519;
 import id.jawa.feature.signal.SessionBootstrap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -135,9 +140,19 @@ public final class MessageReceiver {
     public record InteractiveResponse(String kind, String selectedId,
                                       String paramsJson, String displayText) {}
 
+    public record PqContext(AuthCreds creds, KyberPreKeyStore kyberStore) {}
+
     public static Decoded decode(BinaryNode messageStanza,
                                  JaWaProtocolStore signalStore,
                                  SenderKeyStore senderKeyStore)
+            throws DecryptException {
+        return decode(messageStanza, signalStore, senderKeyStore, null);
+    }
+
+    public static Decoded decode(BinaryNode messageStanza,
+                                 JaWaProtocolStore signalStore,
+                                 SenderKeyStore senderKeyStore,
+                                 PqContext pq)
             throws DecryptException {
         String msgId = messageStanza.attr("id");
         String from = messageStanza.attr("from");
@@ -195,6 +210,23 @@ public final class MessageReceiver {
 
         byte[] padded;
         try {
+            boolean pqMessage = pq != null && !statusSessionScope
+                && ("pkmsg".equals(encType) || "msg".equals(encType))
+                && ("pq".equals(enc.attr("session_type"))
+                    || (ciphertext.length > 0 && (ciphertext[0] & 0xff) == 0x44));
+            if (pqMessage) {
+                padded = PqxdhSession.decrypt(signalStore.sessionStorage(), pq.creds(),
+                    pq.kyberStore(), preKeyId -> {
+                        try {
+                            var record = signalStore.loadPreKey(preKeyId);
+                            var pair = record.getKeyPair();
+                            return new KeyPair25519(pair.getPrivateKey().serialize(),
+                                Curve25519.stripType(pair.getPublicKey().serialize()));
+                        } catch (Exception e) {
+                            return null;
+                        }
+                    }, senderJid, encType, ciphertext);
+            } else {
             padded = switch (encType) {
                 case "pkmsg" -> new SessionCipher(signalStore, pairwiseAddr)
                     .decrypt(new PreKeySignalMessage(ciphertext));
@@ -211,6 +243,9 @@ public final class MessageReceiver {
                 }
                 default      -> throw new DecryptException("unsupported enc type: " + encType);
             };
+            }
+        } catch (IllegalArgumentException e) {
+            throw new DecryptException("PQ decrypt failed for " + senderAddr + ": " + e, e);
         } catch (InvalidVersionException | InvalidMessageException | InvalidKeyException
                 | InvalidKeyIdException | NoSessionException | UntrustedIdentityException
                 | DuplicateMessageException | LegacyMessageException e) {

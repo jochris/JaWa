@@ -94,6 +94,8 @@ import id.jawa.feature.pairing.PairingHandler;
 import id.jawa.feature.pairing.PasskeyPairing;
 import id.jawa.feature.status.StatusMessages;
 import id.jawa.feature.signal.JaWaProtocolStore;
+import id.jawa.feature.signal.KyberPreKeyStore;
+import id.jawa.feature.signal.PqxdhSession;
 import id.jawa.feature.signal.PreKeyBundleFetcher;
 import id.jawa.feature.signal.PreKeyManager;
 import id.jawa.feature.signal.SessionBootstrap;
@@ -371,6 +373,7 @@ public final class JaWaClient implements AutoCloseable {
     private AppStateProcessor appStateProcessor;
     private AppStateManager appStateManager;
     private JaWaProtocolStore protocolStore;
+    private KyberPreKeyStore kyberPreKeyStore;
     private PairingCodeHandler pairCodeHandler;
     private final PasskeyPairing passkeyPairing = new PasskeyPairing();
     private volatile PasskeyPairing.AssertionSigner passkeyAssertionSigner;
@@ -1279,6 +1282,7 @@ public final class JaWaClient implements AutoCloseable {
             appStateProcessor  = new AppStateProcessor(appStateKeyStorage);
             appStateManager    = new AppStateManager(appStateKeyStorage, appStateProcessor,
                 new AppStateStateStore(persistentStore), this::sendIqAsync, this::newIqId);
+            kyberPreKeyStore   = new KyberPreKeyStore(persistentStore);
         } else if (signalDir != null && sessionStorage == null) {
             sessionStorage     = new FileSessionStorage(signalDir.resolve("sessions"));
             preKeyStorage      = new FilePreKeyStorage(signalDir.resolve("prekeys"));
@@ -1290,6 +1294,10 @@ public final class JaWaClient implements AutoCloseable {
             appStateManager    = new AppStateManager(appStateKeyStorage, appStateProcessor,
                 new AppStateStateStore(signalDir.resolve("appstate-state")),
                 this::sendIqAsync, this::newIqId);
+            kyberPreKeyStore   = new KyberPreKeyStore(signalDir);
+        }
+        if (kyberPreKeyStore == null) {
+            kyberPreKeyStore = new KyberPreKeyStore((java.nio.file.Path) null);
         }
         protocolStore = new JaWaProtocolStore(creds, sessionStorage);
 
@@ -3185,7 +3193,9 @@ public final class JaWaClient implements AutoCloseable {
             if (j == null) continue;
             if (isOwnCurrentDevice(j)) continue;
             SignalProtocolAddress addr = SessionBootstrap.addressFor(j);
-            if (!protocolStore.containsSession(addr)) {
+            boolean pqMissing = Jid.SERVER_LID.equals(j.server())
+                && !PqxdhSession.hasSession(sessionStorage, j);
+            if (!protocolStore.containsSession(addr) || pqMissing) {
                 missing.add(dj);
             }
         }
@@ -3202,7 +3212,7 @@ public final class JaWaClient implements AutoCloseable {
                 }
                 var bundles = PreKeyBundleFetcher.parseResponse(resp);
                 LOG.debug("Parsed {} bundles", bundles.size());
-                return SessionBootstrap.installAll(protocolStore, bundles);
+                return SessionBootstrap.installAll(protocolStore, creds, bundles);
             });
         }
         int batchSize = 40;
@@ -3216,7 +3226,7 @@ public final class JaWaClient implements AutoCloseable {
                     throw new IllegalStateException("Pre-key fetch failed: " + resp);
                 }
                 var bundles = PreKeyBundleFetcher.parseResponse(resp);
-                return SessionBootstrap.installAll(protocolStore, bundles);
+                return SessionBootstrap.installAll(protocolStore, creds, bundles);
             }));
         }
         return CompletableFuture.allOf(futures.toArray(new CompletableFuture<?>[0]))
@@ -4559,6 +4569,41 @@ public final class JaWaClient implements AutoCloseable {
         LOG.debug("Sent pre-key upload IQ id={} ({} keys)", iqId, preKeys.size());
     }
 
+    private void uploadKyberPreKeys() {
+        if (kyberPreKeyStore == null || creds.signedIdentityKey == null) return;
+        try {
+            var created = kyberPreKeyStore.ensureKeys(
+                creds.signedIdentityKey.privateKey(), 20);
+            if (!kyberPreKeyStore.uploaded()) {
+                String iqId = newIqId();
+                BinaryNode iq = PreKeyManager.buildKyberSetStanza(iqId,
+                    kyberPreKeyStore.oneTimeKeys(),
+                    kyberPreKeyStore.latestLastResort());
+                sendIq(iq, response -> {
+                    if ("error".equals(response.attr("type"))) {
+                        LOG.warn("Kyber pre-key upload rejected: {}", response);
+                        return;
+                    }
+                    kyberPreKeyStore.markUploaded();
+                    LOG.info("Uploaded Kyber pre-keys (PQXDH)");
+                });
+            } else {
+                var fresh = created.stream().filter(k -> !k.lastResort()).toList();
+                if (!fresh.isEmpty()) {
+                    String iqId = newIqId();
+                    sendIq(PreKeyManager.buildKyberAddStanza(iqId, fresh), response -> {
+                        if ("error".equals(response.attr("type"))) {
+                            LOG.warn("Kyber pre-key replenish rejected: {}", response);
+                        } else {
+                            LOG.info("Replenished {} Kyber pre-key(s)", fresh.size());
+                        }
+                    });
+                }
+            }
+        } catch (Throwable t) {
+            LOG.warn("Kyber pre-key upload failed: {}", t.toString());
+        }
+    }
 
     private boolean handleStanza(BinaryNode node, PairingHandler pair) throws Exception {
         if ("stream:error".equals(node.tag())) {
@@ -4598,6 +4643,7 @@ public final class JaWaClient implements AutoCloseable {
             sendPresenceAvailable();
             listener.onConnected();
             uploadPreKeys();
+            uploadKyberPreKeys();
             return true;
         }
         if ("failure".equals(node.tag())) {
@@ -4816,7 +4862,8 @@ public final class JaWaClient implements AutoCloseable {
         }
         try {
             MessageReceiver.Decoded decoded =
-                MessageReceiver.decode(message, protocolStore, senderKeyStore);
+                MessageReceiver.decode(message, protocolStore, senderKeyStore,
+                    new MessageReceiver.PqContext(creds, kyberPreKeyStore));
             processDecoded(message, decoded, true);
         } catch (MessageReceiver.DecryptException de) {
             LOG.warn("Decrypt failed for message id={} from={}: {}",
@@ -5279,7 +5326,8 @@ public final class JaWaClient implements AutoCloseable {
         for (var entry : pending) {
             try {
                 MessageReceiver.Decoded recovered = MessageReceiver.decode(
-                    entry.stanza(), protocolStore, senderKeyStore);
+                    entry.stanza(), protocolStore, senderKeyStore,
+                    new MessageReceiver.PqContext(creds, kyberPreKeyStore));
                 LOG.info("Recovered pending sender-key message id={} group={}",
                     entry.msgId(), groupJid);
                 sendDeliveryReceipt(entry.stanza());
@@ -5432,6 +5480,15 @@ public final class JaWaClient implements AutoCloseable {
                     new BinaryNode("signature", Map.of(),
                         creds.signedPreKey.signature())))
             ));
+            if (kyberPreKeyStore != null) {
+                var kyber = kyberPreKeyStore.latestLastResort();
+                if (kyber != null) {
+                    keys.add(new BinaryNode("pqkey", Map.of(), List.of(
+                        new BinaryNode("id", Map.of(), encodeUintBE(kyber.keyId(), 3)),
+                        new BinaryNode("value", Map.of(), kyber.publicKey()),
+                        new BinaryNode("signature", Map.of(), kyber.signature()))));
+                }
+            }
             if (creds.account != null) {
                 keys.add(new BinaryNode("device-identity", Map.of(), creds.account));
             }
@@ -5809,7 +5866,7 @@ public final class JaWaClient implements AutoCloseable {
                     receipt, encryptionJid);
                 if (bundle != null) {
                     protocolStore.deleteSession(addr);
-                    SessionBootstrap.installAll(protocolStore, List.of(bundle));
+                    SessionBootstrap.installAll(protocolStore, creds, List.of(bundle));
                     sessionRecreateHistory.put(encryptionJid,
                         System.currentTimeMillis());
                     LOG.debug("Rebuilt session for {} from retry receipt keys",

@@ -7,6 +7,7 @@ import id.jawa.domain.model.Jid;
 import id.jawa.domain.model.PrivacyToken;
 import id.jawa.feature.identity.PrivacyTokenStanzas;
 import id.jawa.feature.signal.JaWaProtocolStore;
+import id.jawa.feature.signal.PqxdhSession;
 import id.jawa.feature.signal.SessionBootstrap;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.codec.BinaryNode;
@@ -29,6 +30,31 @@ public final class MessageSender {
     private static final Logger LOG = LoggerFactory.getLogger(MessageSender.class);
 
     private MessageSender() {}
+
+    private record EncryptedPayload(String type, byte[] ciphertext, boolean pq) {}
+
+    private static EncryptedPayload encryptFor(JaWaProtocolStore store, Jid jid,
+                                               byte[] plaintext)
+            throws UntrustedIdentityException {
+        if (Jid.SERVER_LID.equals(jid.server())
+                && PqxdhSession.hasSession(store.sessionStorage(), jid)) {
+            PqxdhSession.Encrypted encrypted = PqxdhSession.encrypt(
+                store.sessionStorage(), jid, plaintext);
+            return new EncryptedPayload(encrypted.type(), encrypted.ciphertext(), true);
+        }
+        SignalProtocolAddress addr = SessionBootstrap.addressFor(jid);
+        CiphertextMessage ct = new SessionCipher(store, addr).encrypt(plaintext);
+        String type = ct.getType() == CiphertextMessage.PREKEY_TYPE ? "pkmsg" : "msg";
+        return new EncryptedPayload(type, ct.serialize(), false);
+    }
+
+    private static Map<String, String> encAttrs(EncryptedPayload payload) {
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put("v", "2");
+        attrs.put("type", payload.type());
+        if (payload.pq()) attrs.put("session_type", "pq");
+        return attrs;
+    }
 
     public static Result buildStanza(JaWaProtocolStore store,
                                      AuthCreds creds,
@@ -71,15 +97,14 @@ public final class MessageSender {
             }
 
             try {
-                SessionCipher cipher = new SessionCipher(store, addr);
-                CiphertextMessage ct = cipher.encrypt(plaintext);
-                String type = ct.getType() == CiphertextMessage.PREKEY_TYPE ? "pkmsg" : "msg";
+                EncryptedPayload payload = encryptFor(store, jid, plaintext);
+                String type = payload.type();
                 if ("pkmsg".equals(type)) includeDeviceIdentity = true;
-                typeMap.put(addr, ct.getType());
+                typeMap.put(addr, "pkmsg".equals(type)
+                    ? CiphertextMessage.PREKEY_TYPE : CiphertextMessage.WHISPER_TYPE);
 
                 BinaryNode enc = new BinaryNode("enc",
-                    Map.of("v", "2", "type", type),
-                    ct.serialize());
+                    encAttrs(payload), payload.ciphertext());
                 BinaryNode to = new BinaryNode("to",
                     Map.of("jid", dj),
                     List.of(enc));
@@ -202,15 +227,14 @@ public final class MessageSender {
             }
 
             try {
-                SessionCipher cipher = new SessionCipher(store, encAddr);
-                CiphertextMessage ct = cipher.encrypt(plaintext);
-                String type = ct.getType() == CiphertextMessage.PREKEY_TYPE ? "pkmsg" : "msg";
+                EncryptedPayload payload = encryptFor(store, encParsed, plaintext);
+                String type = payload.type();
                 if ("pkmsg".equals(type)) includeDeviceIdentity = true;
-                typeMap.put(encAddr, ct.getType());
+                typeMap.put(encAddr, "pkmsg".equals(type)
+                    ? CiphertextMessage.PREKEY_TYPE : CiphertextMessage.WHISPER_TYPE);
 
                 BinaryNode enc = new BinaryNode("enc",
-                    Map.of("v", "2", "type", type),
-                    ct.serialize());
+                    encAttrs(payload), payload.ciphertext());
 
                 BinaryNode to = new BinaryNode("to",
                     Map.of("jid", wireJid),
@@ -284,23 +308,21 @@ public final class MessageSender {
             throw new IllegalStateException("invalid retry requester JID: " + requesterDeviceJid);
         }
         SignalProtocolAddress addr = SessionBootstrap.addressFor(encJid);
-        CiphertextMessage ct;
+        EncryptedPayload payload;
         try {
-            ct = new SessionCipher(store, addr).encrypt(MessageEncoder.encode(message));
+            payload = encryptFor(store, encJid, MessageEncoder.encode(message));
         } catch (UntrustedIdentityException e) {
             throw new IllegalStateException("retry encrypt failed for " + requesterDeviceJid, e);
         }
-        String type = ct.getType() == CiphertextMessage.PREKEY_TYPE ? "pkmsg" : "msg";
-        Map<String, String> encAttrs = new LinkedHashMap<>();
-        encAttrs.put("v", "2");
-        encAttrs.put("type", type);
+        String type = payload.type();
+        Map<String, String> encAttrs = encAttrs(payload);
         encAttrs.put("count", Integer.toString(Math.max(1, retryCount)));
         String mediaType = GroupSender.getMediaTypeFromMessage(message);
         if (mediaType != null && !mediaType.isEmpty()) {
             encAttrs.put("mediatype", mediaType);
         }
         List<BinaryNode> outer = new ArrayList<>();
-        outer.add(new BinaryNode("enc", encAttrs, ct.serialize()));
+        outer.add(new BinaryNode("enc", encAttrs, payload.ciphertext()));
         if ("pkmsg".equals(type) && creds.account != null) {
             outer.add(new BinaryNode("device-identity", Map.of(),
                 encodeDeviceIdentityForSend(creds.account)));
@@ -322,7 +344,8 @@ public final class MessageSender {
         }
         if (toJid.endsWith("@lid")) attrs.put("addressing_mode", "lid");
         BinaryNode stanza = new BinaryNode("message", attrs, outer);
-        return new Result(stanza, Map.of(addr, ct.getType()), List.of());
+        return new Result(stanza, Map.of(addr, "pkmsg".equals(type)
+            ? CiphertextMessage.PREKEY_TYPE : CiphertextMessage.WHISPER_TYPE), List.of());
     }
 
     /**
@@ -364,7 +387,8 @@ public final class MessageSender {
         attrs.put("type", "text");
         attrs.put("category", "peer");
         BinaryNode stanza = new BinaryNode("message", attrs, outer);
-        return new Result(stanza, Map.of(addr, ct.getType()), List.of());
+        return new Result(stanza, Map.of(addr, "pkmsg".equals(type)
+            ? CiphertextMessage.PREKEY_TYPE : CiphertextMessage.WHISPER_TYPE), List.of());
     }
 
     static byte[] encodeDeviceIdentityForSend(byte[] fullAccountBytes) {

@@ -100,7 +100,30 @@ public final class FileSessionStorage {
         }
     }
 
+    public byte[] getBytes(SignalProtocolAddress address) {
+        byte[] bytes = cache.get(address);
+        return bytes == null ? null : bytes.clone();
+    }
 
+    public void putBytes(SignalProtocolAddress address, byte[] bytes) {
+        cache.put(address, bytes.clone());
+        String key = encodeFilename(address);
+        if (persistentStore != null) {
+            persistentStore.saveSession(key, bytes);
+            return;
+        }
+        if (baseDir != null) {
+            try {
+                Path tmp = baseDir.resolve(key + ".tmp");
+                Path dest = baseDir.resolve(key);
+                Files.write(tmp, bytes);
+                Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException e) {
+                LOG.warn("Failed persisting session for {}: {}", address, e.toString());
+            }
+        }
+    }
 
     public boolean contains(SignalProtocolAddress address) {
         byte[] bytes = cache.get(address);
