@@ -232,6 +232,11 @@ class PaymentMessagesTest {
             .isEqualTo("[Payment reminder 25000 IDR] Iuran bulanan");
         assertThat(Wa.Message.parseFrom(reminder.toByteArray())
             .getPaymentReminderMessage().getReminderId()).isEqualTo("rem-1");
+        Wa.Message generated = PaymentMessages.paymentReminder(
+            "rem-2", null, "Iuran", null, null, null,
+            "628111@s.whatsapp.net", "628222@s.whatsapp.net", 0L, null);
+        assertThat(generated.getPaymentReminderMessage().getInstanceId())
+            .isNotBlank();
 
         Wa.WebMessageInfo info = Wa.WebMessageInfo.newBuilder()
             .setKey(Wa.MessageKey.newBuilder()

@@ -7,6 +7,7 @@ import id.jawa.proto.Wa;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * Builders for WhatsApp payment and commerce checkout messages.
@@ -584,7 +585,8 @@ public final class PaymentMessages {
         Wa.Message.PaymentReminderMessage.Builder b =
             Wa.Message.PaymentReminderMessage.newBuilder()
                 .setReminderId(requireText(reminderId, "reminderId"));
-        if (instanceId != null && !instanceId.isBlank()) b.setInstanceId(instanceId);
+        b.setInstanceId(instanceId != null && !instanceId.isBlank()
+            ? instanceId : UUID.randomUUID().toString());
         if (description != null && !description.isBlank()) b.setDescription(description);
         if (frequency != null) b.setFrequency(frequency);
         if (status != null) b.setStatus(status);

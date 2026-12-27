@@ -1794,8 +1794,12 @@ Split bills use `sendSplitPayment` for explicit participant shares or
 to the total, and `sendSplitPaymentUpdate` pings one participant of an
 existing split. `sendPaymentReminder` sends an active weekly, bi-weekly,
 monthly, or quarterly reminder with the payee, payer, optional UPI VPA,
-and amount. Incoming split and reminder messages get plain-text
-summaries through `decoded.text()`. When history sync or a placeholder
+and amount; a reminder instance id is generated when the caller does
+not supply one, because clients reject reminders without it. Split
+payment and reminder rendering is gated by the recipient payment rail
+and market, so unsupported clients show an unsupported-message notice
+even for a well-formed wire message. Incoming split and reminder
+messages get plain-text summaries through `decoded.text()`. When history sync or a placeholder
 resend carries a `PaymentInfo` transaction object, it is exposed as
 `decoded.paymentInfo()`, with `decoded.paymentStatus()` normalising the
 coarse status, transaction status, amount, currency, receiver, and
