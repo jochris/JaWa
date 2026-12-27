@@ -7279,7 +7279,28 @@ public final class JaWaClient implements AutoCloseable {
             if (sender == null) sender = Jid.parse(event.from());
             if (sender == null) return null;
             var addr = SessionBootstrap.addressFor(sender);
-            byte[] padded = switch (enc.attr("type", "")) {
+            String encType = enc.attr("type", "");
+            byte[] ciphertext = enc.bytesContent();
+            boolean pqMessage = creds != null && kyberPreKeyStore != null
+                && sessionStorage != null
+                && ("pkmsg".equals(encType) || "msg".equals(encType))
+                && ("pq".equals(enc.attr("session_type"))
+                    || (ciphertext.length > 0 && (ciphertext[0] & 0xff) == 0x44));
+            byte[] padded = pqMessage
+                ? PqxdhSession.decrypt(sessionStorage, creds, kyberPreKeyStore,
+                    preKeyId -> {
+                        try {
+                            var record = protocolStore.loadPreKey(preKeyId);
+                            var pair = record.getKeyPair();
+                            return new id.jawa.protocol.crypto.KeyPair25519(
+                                pair.getPrivateKey().serialize(),
+                                id.jawa.protocol.crypto.Curve25519.stripType(
+                                    pair.getPublicKey().serialize()));
+                        } catch (Exception e) {
+                            return null;
+                        }
+                    }, sender, encType, ciphertext)
+                : switch (encType) {
                 case "pkmsg" -> new org.whispersystems.libsignal.SessionCipher(
                     protocolStore, addr).decrypt(
                     new org.whispersystems.libsignal.protocol.PreKeySignalMessage(
@@ -7289,7 +7310,7 @@ public final class JaWaClient implements AutoCloseable {
                     new org.whispersystems.libsignal.protocol.SignalMessage(
                         enc.bytesContent()));
                 default -> null;
-            };
+                };
             if (padded == null) return null;
             Wa.Message message = Wa.Message.parseFrom(MessageEncoder.unpad(padded));
             return CallSignaling.extractCallKey(message);

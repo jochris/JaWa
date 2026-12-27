@@ -4,6 +4,10 @@ import id.jawa.domain.model.AuthCreds;
 import id.jawa.domain.model.Jid;
 import id.jawa.domain.model.KyberPreKey;
 import id.jawa.domain.store.FileSessionStorage;
+import id.jawa.domain.store.InMemorySenderKeyStore;
+import id.jawa.feature.messaging.MessageEncoder;
+import id.jawa.feature.messaging.MessageReceiver;
+import id.jawa.proto.Wa;
 import id.jawa.protocol.codec.BinaryNode;
 import id.jawa.protocol.crypto.Curve25519;
 import id.jawa.protocol.crypto.KeyPair25519;
@@ -13,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -186,5 +191,32 @@ class PqxdhTest {
         assertThat(bundles).hasSize(1);
         assertThat(bundles.get(0).hasKyberPreKey()).isTrue();
         assertThat(bundles.get(0).kyberPreKeyId()).isEqualTo(kyber.keyId());
+    }
+
+    @Test
+    void incomingPqMessageIsDecodedAndFlagged(@TempDir Path dir) throws Exception {
+        Party alice = party(dir, "111");
+        Party bob = party(dir, "222");
+        PqxdhSession.installOutgoing(alice.sessions(), alice.creds(), bob.jid(),
+            bundleOf(bob, null));
+        Wa.Message message = Wa.Message.newBuilder()
+            .setConversation("halo dari pq")
+            .build();
+        PqxdhSession.Encrypted encrypted = PqxdhSession.encrypt(
+            alice.sessions(), bob.jid(), MessageEncoder.encode(message));
+        BinaryNode stanza = new BinaryNode("message",
+            Map.of("id", "PQ-IN-1", "from", "111:1@lid", "t", "1700000000"),
+            List.of(new BinaryNode("enc",
+                Map.of("type", encrypted.type(), "session_type", "pq"),
+                encrypted.ciphertext())));
+        MessageReceiver.Decoded decoded = MessageReceiver.decode(stanza,
+            new JaWaProtocolStore(bob.creds(), bob.sessions()),
+            new InMemorySenderKeyStore(),
+            new MessageReceiver.PqContext(bob.creds(), bob.kyber()));
+        assertThat(decoded.text()).isEqualTo("halo dari pq");
+        assertThat(decoded.pq()).isTrue();
+        assertThat(decoded.withMessage(message, "halo dari pq", 1700000000L).pq())
+            .isTrue();
+        assertThat(decoded.withAddon(null).pq()).isTrue();
     }
 }

@@ -56,14 +56,29 @@ public final class MessageReceiver {
                           StatusMessages.StatusKind statusKind,
                           boolean groupStatus, boolean statusMention,
                           boolean statusSessionScope, String destinationJid,
-                          Wa.PaymentInfo paymentInfo) {
+                          Wa.PaymentInfo paymentInfo, boolean pq) {
+        public Decoded(String senderJid, String groupJid, String msgId, String encType,
+                       Wa.Message message, String text, InteractiveResponse interactive,
+                       long timestamp, DecryptedAddon addon,
+                       String unavailableRequestId, int retryCount,
+                       StatusMessages.StatusKind statusKind,
+                       boolean groupStatus, boolean statusMention,
+                       boolean statusSessionScope, String destinationJid,
+                       Wa.PaymentInfo paymentInfo) {
+            this(senderJid, groupJid, msgId, encType, message, text, interactive,
+                timestamp, addon, unavailableRequestId, retryCount, statusKind,
+                groupStatus, statusMention, statusSessionScope, destinationJid,
+                paymentInfo, false);
+        }
+
         public Decoded(String senderJid, String groupJid, String msgId, String encType,
                        Wa.Message message, String text, InteractiveResponse interactive,
                        long timestamp, DecryptedAddon addon,
                        String unavailableRequestId, int retryCount) {
             this(senderJid, groupJid, msgId, encType, message, text, interactive,
                 timestamp, addon, unavailableRequestId, retryCount,
-                StatusMessages.StatusKind.NONE, false, false, false, null, null);
+                StatusMessages.StatusKind.NONE, false, false, false, null, null,
+                false);
         }
         public Decoded(String senderJid, String groupJid, String msgId, String encType,
                        Wa.Message message, String text, InteractiveResponse interactive,
@@ -90,7 +105,7 @@ public final class MessageReceiver {
             return new Decoded(senderJid, groupJid, msgId, encType, newMessage,
                 newText, interactive, newTimestamp, addon,
                 unavailableRequestId, retryCount, statusKind, groupStatus,
-                statusMention, statusSessionScope, destinationJid, paymentInfo);
+                statusMention, statusSessionScope, destinationJid, paymentInfo, pq);
         }
 
         public Decoded withAddon(DecryptedAddon decryptedAddon) {
@@ -102,7 +117,7 @@ public final class MessageReceiver {
             return new Decoded(senderJid, groupJid, msgId, encType, message,
                 addonText, interactive, timestamp, decryptedAddon,
                 unavailableRequestId, retryCount, statusKind, groupStatus,
-                statusMention, statusSessionScope, destinationJid, paymentInfo);
+                statusMention, statusSessionScope, destinationJid, paymentInfo, pq);
         }
 
         /** Chat JID this message belongs to (group, Status, or DM sender). */
@@ -190,7 +205,7 @@ public final class MessageReceiver {
             return new Decoded(senderJidStr, groupJid, msgId, null, null, null, null,
                 timestamp, null, null, 0, statusKind,
                 statusKind == StatusMessages.StatusKind.GROUP, false,
-                statusSessionScope, messageStanza.attr("recipient"), null);
+                statusSessionScope, messageStanza.attr("recipient"), null, false);
         }
 
         String encType = enc.attr("type");
@@ -214,8 +229,9 @@ public final class MessageReceiver {
             : senderAddr;
 
         byte[] padded;
+        boolean pqMessage = false;
         try {
-            boolean pqMessage = pq != null && !statusSessionScope
+            pqMessage = pq != null && !statusSessionScope
                 && ("pkmsg".equals(encType) || "msg".equals(encType))
                 && ("pq".equals(enc.attr("session_type"))
                     || (ciphertext.length > 0 && (ciphertext[0] & 0xff) == 0x44));
@@ -286,10 +302,10 @@ public final class MessageReceiver {
         String text = extractText(message);
 
         InteractiveResponse interactive = parseInteractive(message);
-        LOG.debug("Decoded {} from {}{} (encType={}, text={}, interactive={})",
+        LOG.debug("Decoded {} from {}{} (encType={}, pq={}, text={}, interactive={})",
             msgId, senderJidStr,
             groupJid != null ? " in group " + groupJid : "",
-            encType, text != null ? "yes" : "no",
+            encType, pqMessage, text != null ? "yes" : "no",
             interactive != null ? interactive.kind() + "/" + interactive.selectedId() : "no");
         StatusMessages.StatusKind effectiveKind = statusKind;
         if (effectiveKind == StatusMessages.StatusKind.NONE && groupStatusPayload) {
@@ -298,7 +314,8 @@ public final class MessageReceiver {
         return new Decoded(senderJidStr, groupJid, msgId, encType, message, text,
             interactive, timestamp, null, null, retryCount, effectiveKind,
             groupStatusPayload || effectiveKind == StatusMessages.StatusKind.GROUP,
-            statusMentionPayload, statusSessionScope, destinationJid, null);
+            statusMentionPayload, statusSessionScope, destinationJid, null,
+            pqMessage);
     }
 
     public record Unwrapped(Wa.Message message, String destinationJid) {}
@@ -480,7 +497,8 @@ public final class MessageReceiver {
             statusMentionPayload, false,
             key.getFromMe() ? remote : null,
             info.hasPaymentInfo() ? info.getPaymentInfo()
-                : info.hasQuotedPaymentInfo() ? info.getQuotedPaymentInfo() : null));
+                : info.hasQuotedPaymentInfo() ? info.getQuotedPaymentInfo() : null,
+            false));
     }
 
     private static InteractiveResponse parseInteractive(Wa.Message message) {
