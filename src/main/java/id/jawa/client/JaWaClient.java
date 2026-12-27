@@ -1310,7 +1310,8 @@ public final class JaWaClient implements AutoCloseable {
             senderKeyStore     = new InMemorySenderKeyStore(senderKeyStorage);
             appStateProcessor  = new AppStateProcessor(appStateKeyStorage);
             appStateManager    = new AppStateManager(appStateKeyStorage, appStateProcessor,
-                new AppStateStateStore(persistentStore), this::sendIqAsync, this::newIqId);
+                new AppStateStateStore(persistentStore), this::sendIqAsync, this::newIqId,
+                this::downloadExternalAppStateBlob);
             kyberPreKeyStore   = new KyberPreKeyStore(persistentStore);
         } else if (signalDir != null && sessionStorage == null) {
             sessionStorage     = new FileSessionStorage(signalDir.resolve("sessions"));
@@ -1322,7 +1323,7 @@ public final class JaWaClient implements AutoCloseable {
             appStateProcessor  = new AppStateProcessor(appStateKeyStorage);
             appStateManager    = new AppStateManager(appStateKeyStorage, appStateProcessor,
                 new AppStateStateStore(signalDir.resolve("appstate-state")),
-                this::sendIqAsync, this::newIqId);
+                this::sendIqAsync, this::newIqId, this::downloadExternalAppStateBlob);
             kyberPreKeyStore   = new KyberPreKeyStore(signalDir);
         }
         if (kyberPreKeyStore == null) {
@@ -1545,6 +1546,14 @@ public final class JaWaClient implements AutoCloseable {
             }
             return all;
         });
+    }
+
+    private CompletableFuture<byte[]> downloadExternalAppStateBlob(
+            Wa.ExternalBlobReference ref) {
+        return downloadMedia(null, ref.getDirectPath(),
+            ref.getMediaKey().toByteArray(),
+            ref.getFileEncSha256().toByteArray(),
+            MediaCrypto.MediaType.APP_STATE);
     }
 
     public CompletableFuture<AbProps.Snapshot> fetchAbProps() {

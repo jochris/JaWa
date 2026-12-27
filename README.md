@@ -2026,6 +2026,14 @@ Server-driven experiment flags are fetched over the `abt` IQ on login and cached
 
 ---
 
+### 37. External App-State Snapshots
+
+Large app-state collections no longer stop sync. When the server answers a snapshot request with an external blob reference instead of an inline snapshot, JaWa downloads the encrypted blob from the media CDN with the app-state media keys, verifies its size and SHA-256, and applies the snapshot with the same record, LtHash, and snapshot MAC validation as an inline one. Patches whose mutations moved to an external blob are handled the same way, with the downloaded mutations folded into patch MAC validation in wire order.
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.

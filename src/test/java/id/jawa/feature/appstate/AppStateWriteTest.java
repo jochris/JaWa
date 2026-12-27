@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
@@ -259,5 +260,70 @@ class AppStateWriteTest {
 
         FileAppStateKeyStorage reopened = new FileAppStateKeyStorage(dir.resolve("keys"));
         assertThat(reopened.latest().keyId()).isEqualTo(newer.keyId());
+    }
+
+    @Test
+    void syncDownloadsExternalSnapshotAndMutations(@TempDir Path dir) throws Exception {
+        Fixture f = fixture(dir);
+        var pin = AppStateActions.pin("111@s.whatsapp.net", true);
+        var pinEncoded = f.processor().encode(f.key(), pin.operation(),
+            pin.indexBytes(), pin.value());
+        byte[] snapshotHash = LtHash.WA_PATCH_INTEGRITY.subtractThenAdd(
+            new byte[128], new byte[0][], new byte[][]{pinEncoded.valueMac()});
+        Wa.SyncdSnapshot snapshot = Wa.SyncdSnapshot.newBuilder()
+            .setVersion(Wa.SyncdVersion.newBuilder().setVersion(3))
+            .addRecords(pinEncoded.mutation().getRecord())
+            .setMac(ByteString.copyFrom(f.processor().generateSnapshotMac(
+                f.key(), snapshotHash, 3, PatchName.REGULAR_LOW)))
+            .setKeyId(Wa.KeyId.newBuilder().setId(ByteString.copyFrom(f.key().keyId())))
+            .build();
+        byte[] snapshotBytes = snapshot.toByteArray();
+
+        AppStateCollectionState state3 = new AppStateCollectionState(3, snapshotHash,
+            Map.of(AppStateCollectionState.b64(pinEncoded.indexMac()),
+                AppStateCollectionState.b64(pinEncoded.valueMac())));
+        var archive = AppStateActions.archive("222@s.whatsapp.net", true, 0);
+        var archiveEncoded = f.processor().encode(f.key(), archive.operation(),
+            archive.indexBytes(), archive.value());
+        var built = f.processor().buildPatch(f.key(), PatchName.REGULAR_LOW,
+            state3, List.of(archiveEncoded));
+        Wa.SyncdPatch externalPatch = built.patch().toBuilder()
+            .clearMutations()
+            .setExternalMutations(Wa.ExternalBlobReference.newBuilder()
+                .setDirectPath("/external-mutations")
+                .setFileSizeBytes(Wa.SyncdMutations.newBuilder()
+                    .addMutations(archiveEncoded.mutation()).build().toByteArray().length))
+            .build();
+        byte[] snapshotSha = MessageDigest.getInstance("SHA-256").digest(snapshotBytes);
+        byte[] mutationBytes = Wa.SyncdMutations.newBuilder()
+            .addMutations(archiveEncoded.mutation()).build().toByteArray();
+
+        AppStateManager.IqSender sender = iq -> {
+            BinaryNode collection = new BinaryNode("collection",
+                Map.of("name", PatchName.REGULAR_LOW.wire, "has_more_patches", "false"),
+                List.of(
+                    new BinaryNode("snapshot", Map.of(),
+                        Wa.ExternalBlobReference.newBuilder()
+                            .setDirectPath("/external-snapshot")
+                            .setFileSizeBytes(snapshotBytes.length)
+                            .setFileSha256(ByteString.copyFrom(snapshotSha))
+                            .build().toByteArray()),
+                    new BinaryNode("patches", Map.of(),
+                        List.of(new BinaryNode("patch", Map.of(),
+                            externalPatch.toByteArray())))));
+            return CompletableFuture.completedFuture(new BinaryNode("iq",
+                Map.of("id", iq.attr("id"), "type", "result"),
+                List.of(new BinaryNode("sync", Map.of(), List.of(collection)))));
+        };
+        AppStateManager manager = new AppStateManager(f.keys(), f.processor(), f.states(),
+            sender, () -> "iq-1", ref -> CompletableFuture.completedFuture(
+                "/external-snapshot".equals(ref.getDirectPath())
+                    ? snapshotBytes : mutationBytes));
+
+        List<AppStateProcessor.Mutation> seen = manager.sync(PatchName.REGULAR_LOW).get();
+        assertThat(seen).hasSize(2);
+        assertThat(manager.state(PatchName.REGULAR_LOW).version()).isEqualTo(4);
+        assertThat(manager.state(PatchName.REGULAR_LOW).hash())
+            .isEqualTo(built.newState().hash());
     }
 }

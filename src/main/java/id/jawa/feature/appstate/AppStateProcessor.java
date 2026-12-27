@@ -247,6 +247,11 @@ public final class AppStateProcessor {
      * mutations. Throws on any MAC mismatch or version gap.
      */
     public Applied applyPatch(PatchName name, AppStateCollectionState state, Wa.SyncdPatch patch) {
+        return applyPatch(name, state, patch, List.of());
+    }
+
+    public Applied applyPatch(PatchName name, AppStateCollectionState state, Wa.SyncdPatch patch,
+                              List<Wa.SyncdMutation> externalMutations) {
         long version = patch.getVersion().getVersion();
         if (version != state.version() + 1) {
             throw new IllegalStateException("patch version gap for " + name.wire
@@ -257,6 +262,11 @@ public final class AppStateProcessor {
         List<Mutation> decoded = new ArrayList<>();
         List<byte[]> valueMacs = new ArrayList<>();
         for (Wa.SyncdMutation m : patch.getMutationsList()) {
+            Mutation d = decode(m, true);
+            decoded.add(d);
+            valueMacs.add(d.valueMac());
+        }
+        for (Wa.SyncdMutation m : externalMutations) {
             Mutation d = decode(m, true);
             decoded.add(d);
             valueMacs.add(d.valueMac());
