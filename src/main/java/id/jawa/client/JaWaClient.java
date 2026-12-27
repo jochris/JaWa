@@ -2116,42 +2116,6 @@ public final class JaWaClient implements AutoCloseable {
     }
 
 
-    public CompletableFuture<String> sendSplitPayment(
-            String chatJid, String splitId, long totalAmount1000,
-            String currencyCode, String description, String requesterJid,
-            java.util.List<PaymentMessages.SplitParticipant> participants) {
-        String requester = requesterJid != null && !requesterJid.isBlank()
-            ? requesterJid : ownJidFor(chatJid);
-        return sendMessage(chatJid, PaymentMessages.splitPayment(
-            splitId, totalAmount1000, currencyCode, description, requester,
-            participants, 0L));
-    }
-
-    public CompletableFuture<String> sendSplitPaymentEvenly(
-            String chatJid, String splitId, long totalAmount1000,
-            String currencyCode, String description,
-            java.util.List<String> participantJids) {
-        return sendMessage(chatJid, PaymentMessages.splitPaymentEvenly(
-            splitId, totalAmount1000, currencyCode, description,
-            ownJidFor(chatJid), participantJids));
-    }
-
-    public CompletableFuture<String> sendSplitPaymentUpdate(
-            String chatJid, String splitId, String participantJid) {
-        return sendMessage(chatJid,
-            PaymentMessages.splitPaymentUpdate(splitId, participantJid));
-    }
-
-    public CompletableFuture<String> sendPaymentReminder(
-            String chatJid, String reminderId, String description,
-            Wa.Message.PaymentReminderMessage.ReminderFrequency frequency,
-            String payeeVpa, long amount1000, String currencyCode) {
-        return sendMessage(chatJid, PaymentMessages.paymentReminder(
-            reminderId, null, description, frequency,
-            Wa.Message.PaymentReminderMessage.ReminderStatus.ACTIVE,
-            payeeVpa, ownJidFor(chatJid), chatJid, amount1000, currencyCode));
-    }
-
     /** Sends an invoice message with its opaque token. */
     public CompletableFuture<String> sendInvoice(
             String chatJid, String note, String token) {

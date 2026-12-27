@@ -180,64 +180,7 @@ class PaymentMessagesTest {
     }
 
     @Test
-    void splitPaymentEvenlyDistributesRemainderAndValidatesTotal() throws Exception {
-        Wa.Message msg = PaymentMessages.splitPaymentEvenly(
-            "split-1", 100_000L, "idr", "Makan malam",
-            "628111@s.whatsapp.net",
-            List.of("628222@s.whatsapp.net", "628333@s.whatsapp.net",
-                "628444@s.whatsapp.net"));
-        var split = msg.getSplitPaymentMessage();
-        assertThat(split.getSplitId()).isEqualTo("split-1");
-        assertThat(split.getTotalAmount().getValue()).isEqualTo(100_000L);
-        assertThat(split.getTotalAmount().getOffset()).isEqualTo(1000);
-        assertThat(split.getTotalAmount().getCurrencyCode()).isEqualTo("IDR");
-        assertThat(split.getParticipantsList())
-            .extracting(participant -> participant.getAmount().getValue())
-            .containsExactly(33_334L, 33_333L, 33_333L);
-        assertThat(split.getParticipants(0).getStatus()).isEqualTo(
-            Wa.Message.SplitPaymentParticipant.SplitPaymentStatus.PENDING);
-        assertThat(MessageReceiver.extractText(msg))
-            .isEqualTo("[Split payment 100 IDR] Makan malam");
-        assertThat(Wa.Message.parseFrom(msg.toByteArray())
-            .getSplitPaymentMessage().getParticipantsCount()).isEqualTo(3);
-        assertThatThrownBy(() -> PaymentMessages.splitPayment(
-            "split-2", 100_000L, "IDR", null, "628111@s.whatsapp.net",
-            List.of(new PaymentMessages.SplitParticipant(
-                "628222@s.whatsapp.net", 40_000L, false)), 0L))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("add up");
-    }
-
-    @Test
-    void splitUpdateReminderAndPaymentInfoStatus() throws Exception {
-        Wa.Message update = PaymentMessages.splitPaymentUpdate(
-            "split-1", "628222@s.whatsapp.net");
-        assertThat(update.getSplitPaymentUpdateMessage().getParticipantJid())
-            .isEqualTo("628222@s.whatsapp.net");
-        assertThat(MessageReceiver.extractText(update)).contains("split-1");
-
-        Wa.Message reminder = PaymentMessages.paymentReminder(
-            "rem-1", "inst-1", "Iuran bulanan",
-            Wa.Message.PaymentReminderMessage.ReminderFrequency.MONTHLY,
-            Wa.Message.PaymentReminderMessage.ReminderStatus.ACTIVE,
-            "nathan@upi", "628111@s.whatsapp.net",
-            "628222@s.whatsapp.net", 25_000_000L, "IDR");
-        var r = reminder.getPaymentReminderMessage();
-        assertThat(r.getFrequency()).isEqualTo(
-            Wa.Message.PaymentReminderMessage.ReminderFrequency.MONTHLY);
-        assertThat(r.getStatus()).isEqualTo(
-            Wa.Message.PaymentReminderMessage.ReminderStatus.ACTIVE);
-        assertThat(r.getAmount().getValue()).isEqualTo(25_000_000L);
-        assertThat(MessageReceiver.extractText(reminder))
-            .isEqualTo("[Payment reminder 25000 IDR] Iuran bulanan");
-        assertThat(Wa.Message.parseFrom(reminder.toByteArray())
-            .getPaymentReminderMessage().getReminderId()).isEqualTo("rem-1");
-        Wa.Message generated = PaymentMessages.paymentReminder(
-            "rem-2", null, "Iuran", null, null, null,
-            "628111@s.whatsapp.net", "628222@s.whatsapp.net", 0L, null);
-        assertThat(generated.getPaymentReminderMessage().getInstanceId())
-            .isNotBlank();
-
+    void paymentInfoStatusFromHistorySync() throws Exception {
         Wa.WebMessageInfo info = Wa.WebMessageInfo.newBuilder()
             .setKey(Wa.MessageKey.newBuilder()
                 .setRemoteJid("628222@s.whatsapp.net")

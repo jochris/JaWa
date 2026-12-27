@@ -4,10 +4,8 @@ import com.google.protobuf.ByteString;
 import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.proto.Wa;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 
 /**
  * Builders for WhatsApp payment and commerce checkout messages.
@@ -470,18 +468,6 @@ public final class PaymentMessages {
             List.of(new MessageEncoder.CtaButton(buttonName, paramsJson)));
     }
 
-
-    public record SplitParticipant(String jid, long amount1000, boolean paid) {
-        public SplitParticipant {
-            if (jid == null || jid.isBlank()) {
-                throw new IllegalArgumentException("participant JID is required");
-            }
-            if (amount1000 < 0) {
-                throw new IllegalArgumentException("participant amount must not be negative");
-            }
-        }
-    }
-
     public record PaymentInfoStatus(Wa.PaymentInfo.Status status,
                                     Wa.PaymentInfo.TxnStatus txnStatus,
                                     long amount1000, String currency,
@@ -495,108 +481,6 @@ public final class PaymentMessages {
                 || txnStatus == Wa.PaymentInfo.TxnStatus.COMPLETED
                 || txnStatus == Wa.PaymentInfo.TxnStatus.SUCCESS;
         }
-    }
-
-    public static Wa.Message splitPayment(String splitId, long totalAmount1000,
-                                          String currencyCode, String description,
-                                          String requesterJid,
-                                          List<SplitParticipant> participants,
-                                          long createdAtMs) {
-        String id = requireText(splitId, "splitId");
-        String currency = requireCurrency(currencyCode);
-        if (totalAmount1000 <= 0) {
-            throw new IllegalArgumentException("totalAmount1000 must be positive");
-        }
-        if (participants == null || participants.isEmpty()) {
-            throw new IllegalArgumentException("at least one split participant is required");
-        }
-        long assigned = 0L;
-        Wa.Message.SplitPaymentMessage.Builder b =
-            Wa.Message.SplitPaymentMessage.newBuilder()
-                .setSplitId(id)
-                .setTotalAmount(money1000(totalAmount1000, currency));
-        if (description != null && !description.isBlank()) {
-            b.setDescription(description);
-        }
-        if (requesterJid != null && !requesterJid.isBlank()) {
-            b.setRequesterJid(requesterJid);
-        }
-        for (SplitParticipant participant : participants) {
-            if (participant == null) {
-                throw new IllegalArgumentException("split participant must not be null");
-            }
-            assigned = Math.addExact(assigned, participant.amount1000());
-            b.addParticipants(Wa.Message.SplitPaymentParticipant.newBuilder()
-                .setJid(participant.jid())
-                .setAmount(money1000(participant.amount1000(), currency))
-                .setStatus(participant.paid()
-                    ? Wa.Message.SplitPaymentParticipant.SplitPaymentStatus.PAID
-                    : Wa.Message.SplitPaymentParticipant.SplitPaymentStatus.PENDING)
-                .build());
-        }
-        if (assigned != totalAmount1000) {
-            throw new IllegalArgumentException(
-                "split participant amounts must add up to the total");
-        }
-        b.setCreatedAtMs(createdAtMs > 0 ? createdAtMs : System.currentTimeMillis());
-        return Wa.Message.newBuilder().setSplitPaymentMessage(b.build()).build();
-    }
-
-    public static Wa.Message splitPaymentEvenly(String splitId, long totalAmount1000,
-                                                String currencyCode, String description,
-                                                String requesterJid,
-                                                List<String> participantJids) {
-        if (participantJids == null || participantJids.isEmpty()) {
-            throw new IllegalArgumentException("at least one split participant is required");
-        }
-        if (totalAmount1000 <= 0) {
-            throw new IllegalArgumentException("totalAmount1000 must be positive");
-        }
-        long base = totalAmount1000 / participantJids.size();
-        long remainder = totalAmount1000 % participantJids.size();
-        List<SplitParticipant> participants = new ArrayList<>();
-        for (int i = 0; i < participantJids.size(); i++) {
-            participants.add(new SplitParticipant(participantJids.get(i),
-                base + (i < remainder ? 1L : 0L), false));
-        }
-        return splitPayment(splitId, totalAmount1000, currencyCode, description,
-            requesterJid, participants, 0L);
-    }
-
-    public static Wa.Message splitPaymentUpdate(String splitId, String participantJid) {
-        return Wa.Message.newBuilder()
-            .setSplitPaymentUpdateMessage(
-                Wa.Message.SplitPaymentUpdateMessage.newBuilder()
-                    .setSplitId(requireText(splitId, "splitId"))
-                    .setParticipantJid(requireText(participantJid, "participantJid"))
-                    .build())
-            .build();
-    }
-
-    public static Wa.Message paymentReminder(
-            String reminderId, String instanceId, String description,
-            Wa.Message.PaymentReminderMessage.ReminderFrequency frequency,
-            Wa.Message.PaymentReminderMessage.ReminderStatus status,
-            String payeeVpa, String payeeJid, String payerJid,
-            long amount1000, String currencyCode) {
-        if (amount1000 < 0) {
-            throw new IllegalArgumentException("amount1000 must not be negative");
-        }
-        Wa.Message.PaymentReminderMessage.Builder b =
-            Wa.Message.PaymentReminderMessage.newBuilder()
-                .setReminderId(requireText(reminderId, "reminderId"));
-        b.setInstanceId(instanceId != null && !instanceId.isBlank()
-            ? instanceId : UUID.randomUUID().toString());
-        if (description != null && !description.isBlank()) b.setDescription(description);
-        if (frequency != null) b.setFrequency(frequency);
-        if (status != null) b.setStatus(status);
-        if (payeeVpa != null && !payeeVpa.isBlank()) b.setPayeeVpa(payeeVpa);
-        if (payeeJid != null && !payeeJid.isBlank()) b.setPayeeJid(payeeJid);
-        if (payerJid != null && !payerJid.isBlank()) b.setPayerJid(payerJid);
-        if (amount1000 > 0) {
-            b.setAmount(money1000(amount1000, requireCurrency(currencyCode)));
-        }
-        return Wa.Message.newBuilder().setPaymentReminderMessage(b.build()).build();
     }
 
     public static PaymentInfoStatus paymentInfoStatus(Wa.PaymentInfo info) {
@@ -625,21 +509,6 @@ public final class PaymentMessages {
             info.hasExpiryTimestamp() ? info.getExpiryTimestamp() : 0L,
             info.hasRequestMessageKey() ? info.getRequestMessageKey() : null,
             info.getFutureproofed());
-    }
-
-    private static Wa.Money money1000(long amount1000, String currency) {
-        return Wa.Money.newBuilder()
-            .setValue(amount1000)
-            .setOffset(1000)
-            .setCurrencyCode(currency)
-            .build();
-    }
-
-    private static String requireText(String value, String name) {
-        if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(name + " is required");
-        }
-        return value;
     }
 
     // ------------------------------------------------------------------
@@ -680,35 +549,6 @@ public final class PaymentMessages {
                 + message.getPaymentInviteMessage().getServiceType() + "]";
         }
 
-        if (message.hasSplitPaymentMessage()) {
-            var split = message.getSplitPaymentMessage();
-            StringBuilder b = new StringBuilder("[Split payment");
-            if (split.hasTotalAmount()) {
-                b.append(' ').append(formatMoney(split.getTotalAmount()));
-            }
-            b.append(']');
-            if (split.hasDescription() && !split.getDescription().isBlank()) {
-                b.append(' ').append(split.getDescription());
-            }
-            return b.toString();
-        }
-        if (message.hasSplitPaymentUpdateMessage()) {
-            var update = message.getSplitPaymentUpdateMessage();
-            return "[Split payment update " + update.getSplitId() + " "
-                + update.getParticipantJid() + "]";
-        }
-        if (message.hasPaymentReminderMessage()) {
-            var reminder = message.getPaymentReminderMessage();
-            StringBuilder b = new StringBuilder("[Payment reminder");
-            if (reminder.hasAmount()) {
-                b.append(' ').append(formatMoney(reminder.getAmount()));
-            }
-            b.append(']');
-            if (reminder.hasDescription() && !reminder.getDescription().isBlank()) {
-                b.append(' ').append(reminder.getDescription());
-            }
-            return b.toString();
-        }
         if (message.hasInvoiceMessage()) {
             var inv = message.getInvoiceMessage();
             return inv.hasNote() && !inv.getNote().isBlank()
@@ -738,14 +578,6 @@ public final class PaymentMessages {
                 && !note.getConversation().isBlank()) {
             b.append(' ').append(note.getConversation());
         }
-    }
-
-    private static String formatMoney(Wa.Money money) {
-        int offset = money.hasOffset() && money.getOffset() > 0
-            ? money.getOffset() : 1000;
-        long amount1000 = Math.round(money.getValue() * (1000.0 / offset));
-        String currency = money.hasCurrencyCode() ? money.getCurrencyCode() : "";
-        return format1000(amount1000) + (currency.isBlank() ? "" : " " + currency);
     }
 
     private static String format1000(long amount1000) {
