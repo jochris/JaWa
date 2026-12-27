@@ -260,7 +260,7 @@ class AiBotRichTest {
             "123@lid", null, "M1", "msg", unwrapped.message(), "halo", null,
             1700000000L, null, null, 0,
             id.jawa.feature.status.StatusMessages.StatusKind.NONE,
-            false, false, false, unwrapped.destinationJid());
+            false, false, false, unwrapped.destinationJid(), null);
         assertThat(decoded.chatJid()).isEqualTo(BotMessages.META_AI_JID);
         assertThat(id.jawa.feature.messaging.MessageSecretManager
             .secretOfLayers(dsm)).isEqualTo(secret(21));

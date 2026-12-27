@@ -237,7 +237,7 @@ Use the interactive directory below to learn the basic workflow and quickly jump
 | 26 | **Business Profiles & USync Info** | Query operating hours, address, email, categories, and multi-field USync | [View Guide & Code](#biz-usync) |
 | 27 | **Order Details (Business Commerce)** | Parse checkout order details, items, currency, and total amount | [View Guide & Code](#order-details) |
 | 36 | **Catalog & Business Tools** | Browse catalog/collections/products via MEX, edit business profile, quick replies, greeting/away automation, SMB chat assignment | [View Guide & Code](#catalog-business) |
-| 37 | **Payments & Checkout** | Payment request/send/decline/cancel, invoice, order card, review-and-pay and payment-info native flows, order status | [View Guide & Code](#payments-checkout) |
+| 37 | **Payments & Checkout** | Payment request/send/decline/cancel, split payment and updates, payment reminders, incoming PaymentInfo status, invoice, order card, review-and-pay and payment-info native flows, order status | [View Guide & Code](#payments-checkout) |
 | 38 | **Interactive Templates, Poll V6, Quiz, Image Polls & Events** | Hydrated templates, catalog native-flow buttons, extended/quiz/image polls, add-option, calendar events with encrypted RSVP | [View Guide & Code](#interactive-polls-events) |
 | 39 | **Albums, HD Media, Sticker Packs & Media Retry** | Album association, HD image/video dual upload, sticker pack/sound, expired-CDN re-upload retry, channel media metadata | [View Guide & Code](#advanced-media) |
 | 28 | **Updating Push Name** | Update companion device display name broadcasted to contacts | [View Guide & Code](#push-name) |
@@ -1774,6 +1774,18 @@ with integer `value`/`offset` amounts whose arithmetic must be exact
 - discount equals the total). Rendering and actual money movement
 depend on the recipient market and the business payment configuration
 named in `paymentSettingsJson`; JaWa builds the wire messages only.
+
+Split bills use `sendSplitPayment` for explicit participant shares or
+`sendSplitPaymentEvenly` for an even division whose parts always add up
+to the total, and `sendSplitPaymentUpdate` pings one participant of an
+existing split. `sendPaymentReminder` sends an active weekly, bi-weekly,
+monthly, or quarterly reminder with the payee, payer, optional UPI VPA,
+and amount. Incoming split and reminder messages get plain-text
+summaries through `decoded.text()`. When history sync or a placeholder
+resend carries a `PaymentInfo` transaction object, it is exposed as
+`decoded.paymentInfo()`, with `decoded.paymentStatus()` normalising the
+coarse status, transaction status, amount, currency, receiver, and
+timestamps.
 
 ```java
 import id.jawa.feature.payment.PaymentMessages;

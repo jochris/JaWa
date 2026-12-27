@@ -55,14 +55,15 @@ public final class MessageReceiver {
                           String unavailableRequestId, int retryCount,
                           StatusMessages.StatusKind statusKind,
                           boolean groupStatus, boolean statusMention,
-                          boolean statusSessionScope, String destinationJid) {
+                          boolean statusSessionScope, String destinationJid,
+                          Wa.PaymentInfo paymentInfo) {
         public Decoded(String senderJid, String groupJid, String msgId, String encType,
                        Wa.Message message, String text, InteractiveResponse interactive,
                        long timestamp, DecryptedAddon addon,
                        String unavailableRequestId, int retryCount) {
             this(senderJid, groupJid, msgId, encType, message, text, interactive,
                 timestamp, addon, unavailableRequestId, retryCount,
-                StatusMessages.StatusKind.NONE, false, false, false, null);
+                StatusMessages.StatusKind.NONE, false, false, false, null, null);
         }
         public Decoded(String senderJid, String groupJid, String msgId, String encType,
                        Wa.Message message, String text, InteractiveResponse interactive,
@@ -89,7 +90,7 @@ public final class MessageReceiver {
             return new Decoded(senderJid, groupJid, msgId, encType, newMessage,
                 newText, interactive, newTimestamp, addon,
                 unavailableRequestId, retryCount, statusKind, groupStatus,
-                statusMention, statusSessionScope, destinationJid);
+                statusMention, statusSessionScope, destinationJid, paymentInfo);
         }
 
         public Decoded withAddon(DecryptedAddon decryptedAddon) {
@@ -101,7 +102,7 @@ public final class MessageReceiver {
             return new Decoded(senderJid, groupJid, msgId, encType, message,
                 addonText, interactive, timestamp, decryptedAddon,
                 unavailableRequestId, retryCount, statusKind, groupStatus,
-                statusMention, statusSessionScope, destinationJid);
+                statusMention, statusSessionScope, destinationJid, paymentInfo);
         }
 
         /** Chat JID this message belongs to (group, Status, or DM sender). */
@@ -134,6 +135,10 @@ public final class MessageReceiver {
 
         public boolean isRichResponse() {
             return richResponse().isRich();
+        }
+
+        public PaymentMessages.PaymentInfoStatus paymentStatus() {
+            return PaymentMessages.paymentInfoStatus(paymentInfo);
         }
     }
 
@@ -185,7 +190,7 @@ public final class MessageReceiver {
             return new Decoded(senderJidStr, groupJid, msgId, null, null, null, null,
                 timestamp, null, null, 0, statusKind,
                 statusKind == StatusMessages.StatusKind.GROUP, false,
-                statusSessionScope, messageStanza.attr("recipient"));
+                statusSessionScope, messageStanza.attr("recipient"), null);
         }
 
         String encType = enc.attr("type");
@@ -293,7 +298,7 @@ public final class MessageReceiver {
         return new Decoded(senderJidStr, groupJid, msgId, encType, message, text,
             interactive, timestamp, null, null, retryCount, effectiveKind,
             groupStatusPayload || effectiveKind == StatusMessages.StatusKind.GROUP,
-            statusMentionPayload, statusSessionScope, destinationJid);
+            statusMentionPayload, statusSessionScope, destinationJid, null);
     }
 
     public record Unwrapped(Wa.Message message, String destinationJid) {}
@@ -473,7 +478,9 @@ public final class MessageReceiver {
                 MessageSecretManager.unwrap(message)), timestamp, null,
             unavailableRequestId, 0, kind, groupStatusPayload,
             statusMentionPayload, false,
-            key.getFromMe() ? remote : null));
+            key.getFromMe() ? remote : null,
+            info.hasPaymentInfo() ? info.getPaymentInfo()
+                : info.hasQuotedPaymentInfo() ? info.getQuotedPaymentInfo() : null));
     }
 
     private static InteractiveResponse parseInteractive(Wa.Message message) {
