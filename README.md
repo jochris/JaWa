@@ -1953,6 +1953,20 @@ New one-to-one sessions to LID-addressed devices use PQXDH when the fetched pre-
 
 ---
 
+### 33. Link Preview
+
+Link preview cards ride on an `ExtendedTextMessage` with matched text, title, and description. The thumbnail is uploaded once as an encrypted link thumbnail, which is what makes WhatsApp render the large full-size card, and the upload is cached by image hash in the signal directory so repeat sends skip the upload. A small inline JPEG is generated from the thumbnail and embedded in the message as the fallback while the large card downloads, and the message still goes out with only that inline thumbnail when the upload fails. When the URL is not already in the text it is prepended on its own first line, which WhatsApp hides because it matches the matched text.
+
+| Method | Description |
+| :--- | :--- |
+| `client.sendLinkPreview(chatJid, text, url, title, description, thumbnail)` | Send text with a link preview card and a JPEG or PNG thumbnail. |
+| `client.sendLinkPreview(chatJid, text, preview)` | The same with a `LinkPreview.Preview`, optionally carrying a custom small inline thumbnail. |
+| `client.messages().sendLinkPreview(...)` | The same operations through the messaging sub-service. |
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.

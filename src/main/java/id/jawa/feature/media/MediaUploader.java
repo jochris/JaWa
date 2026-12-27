@@ -36,6 +36,7 @@ public final class MediaUploader {
         MediaCrypto.MediaType.DOCUMENT, "document",
         MediaCrypto.MediaType.STICKER_PACK, "sticker-pack",
         MediaCrypto.MediaType.STICKER_PACK_THUMBNAIL, "thumbnail-sticker-pack",
+        MediaCrypto.MediaType.LINK_THUMBNAIL, "thumbnail-link",
         MediaCrypto.MediaType.HISTORY,  "md-msg-hist"
     );
 

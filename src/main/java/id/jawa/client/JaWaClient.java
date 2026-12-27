@@ -75,6 +75,7 @@ import id.jawa.feature.messaging.GroupAction;
 import id.jawa.feature.messaging.GroupListQuery;
 import id.jawa.feature.messaging.DecryptedAddon;
 import id.jawa.feature.messaging.GroupSender;
+import id.jawa.feature.messaging.LinkPreview;
 import id.jawa.feature.messaging.MessageSecretCrypto;
 import id.jawa.feature.messaging.MessageSecretManager;
 import id.jawa.feature.messaging.MessageEncoder;
@@ -366,6 +367,7 @@ public final class JaWaClient implements AutoCloseable {
     private SignalKeyStore signalStore = new InMemorySignalKeyStore();
     private InMemorySenderKeyStore senderKeyStore = new InMemorySenderKeyStore();
     private final Path signalDir;
+    private final LinkPreview.Cache linkPreviewCache;
     private FileSessionStorage sessionStorage;
     private FilePreKeyStorage preKeyStorage;
     private FileSenderKeyStorage senderKeyStorage;
@@ -491,6 +493,8 @@ public final class JaWaClient implements AutoCloseable {
     public JaWaClient(AuthStore store, Path signalDir) {
         this.store = store;
         this.signalDir = signalDir;
+        this.linkPreviewCache = new LinkPreview.Cache(signalDir == null ? null
+            : signalDir.resolve("link-preview-cache.properties"));
         IdentityStore identityStore;
         if (store instanceof IdentityStore persistent) {
             identityStore = persistent;
@@ -1706,6 +1710,48 @@ public final class JaWaClient implements AutoCloseable {
         return chatJid.endsWith("@g.us")
             ? sendGroupMessage(chatJid, msg)
             : sendDmMessage(chatJid, msg);
+    }
+
+    public CompletableFuture<String> sendLinkPreview(String chatJid, String text,
+                                                     LinkPreview.Preview preview) {
+        if (preview == null || preview.url() == null || preview.url().isBlank()) {
+            return CompletableFuture.failedFuture(
+                new IllegalArgumentException("link preview url is required"));
+        }
+        byte[] thumbnail = preview.thumbnail();
+        if (thumbnail == null || thumbnail.length == 0) {
+            return sendBuiltMessage(chatJid, LinkPreview.build(text, preview, null));
+        }
+        String key = LinkPreview.cacheKey(thumbnail);
+        LinkPreview.HqThumbnail cached = linkPreviewCache.get(key);
+        if (cached != null) {
+            return sendBuiltMessage(chatJid, LinkPreview.build(text, preview, cached));
+        }
+        return encryptAndUpload(thumbnail, MediaCrypto.MediaType.LINK_THUMBNAIL)
+            .thenApply(upload -> {
+                int[] size = LinkPreview.dimensions(thumbnail);
+                LinkPreview.HqThumbnail hq = new LinkPreview.HqThumbnail(
+                    upload.upload().directPath(), upload.enc().fileSha256(),
+                    upload.enc().fileEncSha256(), upload.mediaKey(),
+                    size[0], size[1], System.currentTimeMillis() / 1000L);
+                linkPreviewCache.put(key, hq);
+                return hq;
+            })
+            .exceptionally(error -> {
+                LOG.warn("Link preview HQ thumbnail upload failed, inline only: {}",
+                    error.toString());
+                return null;
+            })
+            .thenCompose(hq -> sendBuiltMessage(chatJid,
+                LinkPreview.build(text, preview, hq)));
+    }
+
+    public CompletableFuture<String> sendLinkPreview(String chatJid, String text,
+                                                     String url, String title,
+                                                     String description,
+                                                     byte[] thumbnail) {
+        return sendLinkPreview(chatJid, text,
+            new LinkPreview.Preview(url, title, description, thumbnail));
     }
 
     public CompletableFuture<String> scheduleMessage(String chatJid,

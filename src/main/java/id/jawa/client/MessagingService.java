@@ -4,6 +4,7 @@ import id.jawa.feature.bot.RichMessage;
 import id.jawa.feature.history.HistorySyncManager;
 import id.jawa.feature.interactive.InteractiveMessages;
 import id.jawa.feature.messaging.DecryptedAddon;
+import id.jawa.feature.messaging.LinkPreview;
 import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.feature.messaging.MessageReceiver;
 import id.jawa.feature.messaging.RetryManager;
@@ -58,6 +59,18 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendText(String chatJid, String text) {
         return client.sendText(chatJid, text);
+    }
+
+    public CompletableFuture<String> sendLinkPreview(String chatJid, String text,
+                                                     LinkPreview.Preview preview) {
+        return client.sendLinkPreview(chatJid, text, preview);
+    }
+
+    public CompletableFuture<String> sendLinkPreview(String chatJid, String text,
+                                                     String url, String title,
+                                                     String description,
+                                                     byte[] thumbnail) {
+        return client.sendLinkPreview(chatJid, text, url, title, description, thumbnail);
     }
 
     public CompletableFuture<String> scheduleMessage(String chatJid,

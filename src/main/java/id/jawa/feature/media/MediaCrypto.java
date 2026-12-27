@@ -21,6 +21,7 @@ public final class MediaCrypto {
         DOCUMENT("WhatsApp Document Keys"),
         STICKER_PACK("WhatsApp Sticker Pack Keys"),
         STICKER_PACK_THUMBNAIL("WhatsApp Sticker Pack Thumbnail Keys"),
+        LINK_THUMBNAIL("WhatsApp Link Thumbnail Keys"),
         HISTORY("WhatsApp History Keys");
 
         private final byte[] info;
