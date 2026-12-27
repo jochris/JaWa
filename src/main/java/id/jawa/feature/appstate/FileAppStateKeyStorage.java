@@ -1,6 +1,6 @@
 package id.jawa.feature.appstate;
 
-import id.jawa.domain.store.SqliteAuthStore;
+import id.jawa.domain.store.PersistentStore;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,7 +22,7 @@ public final class FileAppStateKeyStorage {
     private static final String SUFFIX = ".appkey";
 
     private final Path baseDir;
-    private final SqliteAuthStore sqliteStore;
+    private final PersistentStore persistentStore;
     private final ConcurrentMap<String, AppStateKey> cache = new ConcurrentHashMap<>();
     private volatile String latestIdB64;
     private volatile long latestTimestamp;
@@ -31,13 +31,13 @@ public final class FileAppStateKeyStorage {
         this(baseDir, null);
     }
 
-    public FileAppStateKeyStorage(SqliteAuthStore sqliteStore) {
-        this(null, sqliteStore);
+    public FileAppStateKeyStorage(PersistentStore persistentStore) {
+        this(null, persistentStore);
     }
 
-    public FileAppStateKeyStorage(Path baseDir, SqliteAuthStore sqliteStore) {
+    public FileAppStateKeyStorage(Path baseDir, PersistentStore persistentStore) {
         this.baseDir = baseDir;
-        this.sqliteStore = sqliteStore;
+        this.persistentStore = persistentStore;
         if (baseDir != null) {
             try {
                 Files.createDirectories(baseDir);
@@ -49,9 +49,9 @@ public final class FileAppStateKeyStorage {
     }
 
     private void loadAll() {
-        if (sqliteStore != null) {
+        if (persistentStore != null) {
             try {
-                Map<String, byte[]> dbAppKeys = sqliteStore.loadAppStateKeys();
+                Map<String, byte[]> dbAppKeys = persistentStore.loadAppStateKeys();
                 for (var entry : dbAppKeys.entrySet()) {
                     if (entry.getKey() != null && entry.getValue() != null && entry.getValue().length == 32) {
                         try {
@@ -60,9 +60,9 @@ public final class FileAppStateKeyStorage {
                         } catch (IllegalArgumentException ignored) {}
                     }
                 }
-                String latest = sqliteStore.getAppStateMeta("latest_key_id");
+                String latest = persistentStore.getAppStateMeta("latest_key_id");
                 if (latest != null && cache.containsKey(latest)) latestIdB64 = latest;
-                LOG.info("Loaded {} app-state key(s) from SQLite database", cache.size());
+                LOG.info("Loaded {} app-state key(s) from persistent store", cache.size());
             } catch (IOException e) {
                 LOG.warn("Failed loading app-state keys from SQLite: {}", e.toString());
             }
@@ -117,8 +117,8 @@ public final class FileAppStateKeyStorage {
             latestIdB64 = idB64;
             persistLatest(idB64);
         }
-        if (sqliteStore != null) {
-            sqliteStore.saveAppStateKey(idB64, key.keyData());
+        if (persistentStore != null) {
+            persistentStore.saveAppStateKey(idB64, key.keyData());
             return;
         }
         if (baseDir != null) {
@@ -137,8 +137,8 @@ public final class FileAppStateKeyStorage {
         if (keyId == null) return;
         String idB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(keyId);
         cache.remove(idB64);
-        if (sqliteStore != null) {
-            sqliteStore.deleteAppStateKey(idB64);
+        if (persistentStore != null) {
+            persistentStore.deleteAppStateKey(idB64);
             return;
         }
         if (baseDir != null) {
@@ -162,8 +162,8 @@ public final class FileAppStateKeyStorage {
 
     private void persistLatest(String idB64) {
         try {
-            if (sqliteStore != null) {
-                sqliteStore.putAppStateMeta("latest_key_id", idB64);
+            if (persistentStore != null) {
+                persistentStore.putAppStateMeta("latest_key_id", idB64);
             } else if (baseDir != null) {
                 Files.writeString(baseDir.resolve("latest.keyid"), idB64);
             }

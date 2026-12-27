@@ -47,7 +47,7 @@ import id.jawa.domain.store.FileSessionStorage;
 import id.jawa.domain.store.InMemorySenderKeyStore;
 import id.jawa.domain.store.InMemorySignalKeyStore;
 import id.jawa.domain.store.SignalKeyStore;
-import id.jawa.domain.store.SqliteAuthStore;
+import id.jawa.domain.store.PersistentStore;
 import id.jawa.feature.appstate.AppStateActions;
 import id.jawa.feature.appstate.AppStateKey;
 import id.jawa.feature.appstate.AppStateManager;
@@ -85,6 +85,8 @@ import id.jawa.feature.messaging.SentMessageCache;
 import id.jawa.feature.messaging.UsyncQuery;
 import id.jawa.feature.community.CommunityStanzas;
 import id.jawa.feature.newsletter.NewsletterMex;
+import id.jawa.feature.scheduled.ScheduledMessages;
+import id.jawa.feature.username.Usernames;
 import id.jawa.feature.newsletter.NewsletterStanzas;
 import id.jawa.feature.pairing.ClientPayloadBuilder;
 import id.jawa.feature.pairing.PairingCodeHandler;
@@ -418,6 +420,20 @@ public final class JaWaClient implements AutoCloseable {
         new RetryManager.PendingSenderKeyMessages();
     private final ConcurrentMap<String, Integer> incomingRetryCounters =
         new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, String> scheduledRevealKeyIds =
+        new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, PendingScheduled> pendingScheduled =
+        new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, byte[]> orphanRevealKeys =
+        new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, String> knownUsernames =
+        new ConcurrentHashMap<>();
+    private final String usernameSessionId = java.util.UUID.randomUUID().toString();
+
+    private record PendingScheduled(BinaryNode stanza,
+                                    MessageReceiver.Decoded decoded,
+                                    long scheduledTimestamp,
+                                    byte[] revealKey) {}
     private final ConcurrentMap<String, Long> sessionRecreateHistory =
         new ConcurrentHashMap<>();
     private final Set<String> placeholderRequestsInFlight =
@@ -1253,16 +1269,16 @@ public final class JaWaClient implements AutoCloseable {
         frame.send(clientFinish.toByteArray());
 
         transport = noise.finish();
-        if (store instanceof SqliteAuthStore sqliteStore && sessionStorage == null) {
-            sessionStorage     = new FileSessionStorage(sqliteStore);
-            preKeyStorage      = new FilePreKeyStorage(sqliteStore);
-            senderKeyStorage   = new FileSenderKeyStorage(sqliteStore);
-            appStateKeyStorage = new FileAppStateKeyStorage(sqliteStore);
+        if (store instanceof PersistentStore persistentStore && sessionStorage == null) {
+            sessionStorage     = new FileSessionStorage(persistentStore);
+            preKeyStorage      = new FilePreKeyStorage(persistentStore);
+            senderKeyStorage   = new FileSenderKeyStorage(persistentStore);
+            appStateKeyStorage = new FileAppStateKeyStorage(persistentStore);
             signalStore        = new InMemorySignalKeyStore(preKeyStorage);
             senderKeyStore     = new InMemorySenderKeyStore(senderKeyStorage);
             appStateProcessor  = new AppStateProcessor(appStateKeyStorage);
             appStateManager    = new AppStateManager(appStateKeyStorage, appStateProcessor,
-                new AppStateStateStore(sqliteStore), this::sendIqAsync, this::newIqId);
+                new AppStateStateStore(persistentStore), this::sendIqAsync, this::newIqId);
         } else if (signalDir != null && sessionStorage == null) {
             sessionStorage     = new FileSessionStorage(signalDir.resolve("sessions"));
             preKeyStorage      = new FilePreKeyStorage(signalDir.resolve("prekeys"));
@@ -1682,6 +1698,179 @@ public final class JaWaClient implements AutoCloseable {
         return chatJid.endsWith("@g.us")
             ? sendGroupMessage(chatJid, msg)
             : sendDmMessage(chatJid, msg);
+    }
+
+    public CompletableFuture<String> scheduleMessage(String chatJid,
+                                                     Wa.Message msg,
+                                                     Instant sendAt) {
+        if (chatJid == null || chatJid.endsWith("@newsletter")
+                || "status@broadcast".equals(chatJid)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException(
+                "Messages can only be scheduled in individual chats and groups"));
+        }
+        long timestamp = sendAt == null ? 0 : sendAt.getEpochSecond();
+        if (timestamp <= System.currentTimeMillis() / 1000L) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException(
+                "A message can only be scheduled for a time in the future"));
+        }
+        ScheduledMessages.Prepared prepared;
+        try {
+            prepared = ScheduledMessages.encrypt(msg);
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        BinaryNode meta = ScheduledMessages.metaNode(prepared.revealKeyId(),
+            timestamp, prepared.revealKey());
+        CompletableFuture<String> sent = chatJid.endsWith("@g.us")
+            ? sendGroupMessage(chatJid, prepared.wrapped(), List.of(meta))
+            : sendDmMessage(chatJid, prepared.wrapped(), List.of(meta), Map.of());
+        return sent.thenApply(msgId -> {
+            scheduledRevealKeyIds.put(chatJid + "|" + msgId,
+                prepared.revealKeyId());
+            return msgId;
+        });
+    }
+
+    public CompletableFuture<String> scheduleText(String chatJid, String text,
+                                                  Instant sendAt) {
+        return scheduleMessage(chatJid, MessageEncoder.text(text), sendAt);
+    }
+
+    public CompletableFuture<Void> unscheduleMessage(String chatJid,
+                                                     String msgId) {
+        String revealKeyId = scheduledRevealKeyIds.get(chatJid + "|" + msgId);
+        if (revealKeyId == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                "No scheduled message from this client has this key"));
+        }
+        return unscheduleMessage(chatJid, msgId, revealKeyId);
+    }
+
+    public CompletableFuture<Void> unscheduleMessage(String chatJid,
+                                                     String msgId,
+                                                     String revealKeyId) {
+        Wa.Message protocol = Wa.Message.newBuilder()
+            .setProtocolMessage(Wa.Message.ProtocolMessage.newBuilder()
+                .setKey(MessageEncoder.messageKey(chatJid, null, msgId, true))
+                .setType(Wa.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE))
+            .build();
+        BinaryNode meta = ScheduledMessages.metaNode(revealKeyId, 0, null);
+        CompletableFuture<String> sent = chatJid.endsWith("@g.us")
+            ? sendGroupMessage(chatJid, protocol, List.of(meta),
+                Map.of("edit", "7"))
+            : sendDmMessage(chatJid, protocol, List.of(meta),
+                Map.of("edit", "7"));
+        return sent.thenApply(id -> {
+            scheduledRevealKeyIds.remove(chatJid + "|" + msgId);
+            pendingScheduled.remove(revealKeyId);
+            return null;
+        });
+    }
+
+    public CompletableFuture<Usernames.Info> getUsername() {
+        return sendMexQuery(Usernames.QUERY_GET, "{}")
+            .thenApply(Usernames::parseInfo);
+    }
+
+    public CompletableFuture<Usernames.Availability> checkUsernameAvailability(
+            String username) {
+        String normalized;
+        try {
+            normalized = Usernames.requireValid(username);
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        return sendMexQuery(Usernames.QUERY_CHECK,
+            Usernames.checkVars(normalized, usernameSessionId))
+            .thenApply(Usernames::parseAvailability);
+    }
+
+    public CompletableFuture<Void> setUsername(String username) {
+        String normalized;
+        try {
+            normalized = Usernames.requireValid(username);
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        return getUsername().thenCompose(info -> sendMexQuery(
+                Usernames.QUERY_SET,
+                Usernames.setVars(normalized,
+                    "RESERVED".equals(info.state()), usernameSessionId))
+            .thenApply(json -> {
+                if (!Usernames.parseSuccess(json, "xwa2_username_set")) {
+                    throw new IllegalStateException("Failed to set username");
+                }
+                return null;
+            }));
+    }
+
+    public CompletableFuture<Void> removeUsername() {
+        return sendMexQuery(Usernames.QUERY_SET, "{}").thenApply(json -> {
+            if (!Usernames.parseSuccess(json, "xwa2_username_set")) {
+                throw new IllegalStateException("Failed to remove username");
+            }
+            return null;
+        });
+    }
+
+    public CompletableFuture<Void> setUsernameKey(String key) {
+        if (!Usernames.isValidKey(key)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException(
+                "Invalid username key, expected 4 digits or 6 uppercase letters and digits"));
+        }
+        return sendMexQuery(Usernames.QUERY_KEY_SET, Usernames.keyVars(key))
+            .thenApply(json -> {
+                if (!Usernames.parseSuccess(json, "xwa2_username_pin_set")) {
+                    throw new IllegalStateException("Failed to set username key");
+                }
+                return null;
+            });
+    }
+
+    public CompletableFuture<Void> removeUsernameKey() {
+        return sendMexQuery(Usernames.QUERY_KEY_SET, Usernames.keyVars(null))
+            .thenApply(json -> {
+                if (!Usernames.parseSuccess(json, "xwa2_username_pin_set")) {
+                    throw new IllegalStateException("Failed to remove username key");
+                }
+                return null;
+            });
+    }
+
+    public CompletableFuture<Map<String, String>> fetchUsernames(
+            Collection<String> jids) {
+        BinaryNode query = Usernames.buildFetchQuery(newIqId(), newIqId(), jids);
+        return sendIqAsync(query).thenApply(resp -> {
+            Map<String, String> usernames = Usernames.parseFetchResult(resp);
+            usernames.forEach((jid, username) -> {
+                if (username != null) knownUsernames.put(jid, username);
+            });
+            return usernames;
+        });
+    }
+
+    public CompletableFuture<Usernames.Resolved> resolveUsername(
+            String username) {
+        return resolveUsername(username, null);
+    }
+
+    public CompletableFuture<Usernames.Resolved> resolveUsername(
+            String username, String key) {
+        String normalized = Usernames.normalize(username);
+        BinaryNode query = Usernames.buildResolveQuery(newIqId(), newIqId(),
+            normalized, key);
+        return sendIqAsync(query).thenApply(resp -> {
+            Usernames.Resolved resolved =
+                Usernames.parseResolveResult(resp, normalized);
+            if (resolved != null && resolved.lid() != null) {
+                knownUsernames.put(resolved.lid(), resolved.username());
+            }
+            return resolved;
+        });
+    }
+
+    public Optional<String> knownUsername(String jid) {
+        return Optional.ofNullable(knownUsernames.get(jid));
     }
 
 
@@ -2850,6 +3039,12 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String>
             sendDmMessage(String toUser, Wa.Message msg) {
+        return sendDmMessage(toUser, msg, List.of(), Map.of());
+    }
+
+    CompletableFuture<String> sendDmMessage(String toUser, Wa.Message msg,
+                                            List<BinaryNode> extraNodes,
+                                            Map<String, String> extraAttrs) {
         final Wa.Message outboundMsg = prepareOutbound(toUser,
             wrapEphemeralIfNeeded(toUser, msg));
         String ownBareJid;
@@ -2932,7 +3127,8 @@ public final class JaWaClient implements AutoCloseable {
                         : null;
                     MessageSender.Result result = MessageSender.buildDualIdentityStanza(
                         protocolStore, creds, msgId, finalRoutingJid,
-                        allDeviceJids, encryptionDeviceJids, outboundMsg, privacyToken);
+                        allDeviceJids, encryptionDeviceJids, outboundMsg, privacyToken,
+                        extraNodes, extraAttrs);
                     if (privacyTokenEligible(toUser)) {
                         pendingDmRecipients.put(msgId, toUser);
                     }
@@ -4363,6 +4559,7 @@ public final class JaWaClient implements AutoCloseable {
         LOG.debug("Sent pre-key upload IQ id={} ({} keys)", iqId, preKeys.size());
     }
 
+
     private boolean handleStanza(BinaryNode node, PairingHandler pair) throws Exception {
         if ("stream:error".equals(node.tag())) {
             String code = node.attr("code");
@@ -4466,6 +4663,11 @@ public final class JaWaClient implements AutoCloseable {
                 }
                 if ("mediaretry".equals(type)) {
                     handleMediaRetryNotification(node);
+                }
+                BinaryNode mexUpdate = node.child("update");
+                if (mexUpdate != null && mexUpdate.attr("op_name") != null) {
+                    handleScheduledNotification(mexUpdate.attr("op_name"),
+                        mexUpdate.textContent());
                 }
                 if ("passkey_prologue_request".equals(type)) {
                     handlePasskeyPrologueRequest(node);
@@ -4804,12 +5006,119 @@ public final class JaWaClient implements AutoCloseable {
         }
     }
 
+    private MessageReceiver.Decoded revealScheduled(
+            MessageReceiver.Decoded decoded, byte[] revealKey,
+            long scheduledTimestamp) {
+        Wa.Message outer = decoded.message();
+        byte[] outerSecret = outer.hasMessageContextInfo()
+                && outer.getMessageContextInfo().hasMessageSecret()
+            ? outer.getMessageContextInfo().getMessageSecret().toByteArray()
+            : null;
+        Wa.Message inner = ScheduledMessages.decrypt(
+            outer.getConditionalRevealMessage(), revealKey, outerSecret);
+        String text = RichMessage.plainText(inner);
+        long timestamp = scheduledTimestamp > 0 ? scheduledTimestamp
+            : decoded.timestamp();
+        return decoded.withMessage(inner,
+            text != null ? text : decoded.text(), timestamp);
+    }
+
+    private void handleScheduledNotification(String opName, String json) {
+        Map<String, Object> root = NewsletterMex.parseObject(json);
+        Map<String, Object> data = root == null ? null
+            : NewsletterMex.map(root.get("data"));
+        if (data == null) data = root;
+        if (data == null) return;
+        if ("NotificationScheduledMessageReveal".equals(opName)) {
+            Map<String, Object> payload = NewsletterMex.map(
+                data.get("xwa2_notify_scheduled_message_reveal"));
+            if (payload == null) return;
+            String revealKeyId = NewsletterMex.str(payload.get("rkid"));
+            byte[] revealKey = ScheduledMessages.decodeRevealKey(
+                NewsletterMex.str(payload.get("rk")));
+            if (revealKeyId == null || revealKey == null) return;
+            PendingScheduled pending = pendingScheduled.remove(revealKeyId);
+            if (pending == null) {
+                orphanRevealKeys.put(revealKeyId, revealKey);
+                return;
+            }
+            if (pending.revealKey() != null) {
+                pendingScheduled.put(revealKeyId, pending);
+                return;
+            }
+            long timestamp = NewsletterMex.num(payload.get("st"));
+            try {
+                MessageReceiver.Decoded revealed = revealScheduled(
+                    pending.decoded(), revealKey,
+                    timestamp > 0 ? timestamp : pending.scheduledTimestamp());
+                processDecoded(pending.stanza(), revealed, false);
+            } catch (Throwable t) {
+                LOG.warn("Failed to decrypt scheduled message {}", revealKeyId, t);
+            }
+        } else if ("NotificationScheduledMessagePost".equals(opName)) {
+            Map<String, Object> payload = NewsletterMex.map(
+                data.get("xwa2_notify_scheduled_message_post"));
+            if (payload == null) return;
+            String revealKeyId = NewsletterMex.str(payload.get("rkid"));
+            String status = NewsletterMex.str(payload.get("status"));
+            if (revealKeyId == null || status == null) return;
+            PendingScheduled pending = pendingScheduled.remove(revealKeyId);
+            if (pending == null) return;
+            scheduledRevealKeyIds.values().remove(revealKeyId);
+            if (!"SUCCESS".equals(status) || pending.revealKey() == null) {
+                if (!"SUCCESS".equals(status)) {
+                    LOG.warn("Scheduled message {} failed to post: {}",
+                        revealKeyId, status);
+                }
+                return;
+            }
+            try {
+                MessageReceiver.Decoded revealed = revealScheduled(
+                    pending.decoded(), pending.revealKey(),
+                    pending.scheduledTimestamp());
+                processDecoded(pending.stanza(), revealed, false);
+            } catch (Throwable t) {
+                LOG.warn("Failed to decrypt scheduled message {}", revealKeyId, t);
+            }
+        }
+    }
+
     private void processDecoded(BinaryNode message,
                                 MessageReceiver.Decoded decoded,
                                 boolean ackAndReceipt) {
         if (decoded.msgId() != null) {
             cancelPlaceholderResend(decoded.msgId());
             pendingSenderKeyMessages.remove(decoded.msgId());
+        }
+        if (decoded.message() != null
+                && decoded.message().hasConditionalRevealMessage()) {
+            var scheduled = decoded.message().getConditionalRevealMessage();
+            String revealKeyId = scheduled.hasRevealKeyId()
+                ? scheduled.getRevealKeyId() : null;
+            ScheduledMessages.Meta meta = ScheduledMessages.parseMeta(message);
+            if (revealKeyId != null && !revealKeyId.isBlank()) {
+                byte[] orphanKey = orphanRevealKeys.remove(revealKeyId);
+                if (orphanKey != null && !isOwnSender(decoded.senderJid())) {
+                    try {
+                        decoded = revealScheduled(decoded, orphanKey,
+                            meta != null ? meta.scheduledTimestamp() : 0);
+                    } catch (Throwable t) {
+                        LOG.warn("Failed to decrypt scheduled message {}",
+                            revealKeyId, t);
+                        return;
+                    }
+                } else {
+                    pendingScheduled.put(revealKeyId, new PendingScheduled(
+                        message, decoded,
+                        meta != null ? meta.scheduledTimestamp() : 0,
+                        meta != null ? meta.revealKey() : null));
+                    if (ackAndReceipt) {
+                        sendAck(message);
+                        sendDeliveryReceipt(message);
+                    }
+                    return;
+                }
+            }
         }
         if (decoded.encType() != null && decoded.message() != null) {
             learnIdentityPair(message.attr("from"), message.attr("sender_pn"),

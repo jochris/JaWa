@@ -8,11 +8,13 @@ import id.jawa.domain.model.ContactQrTarget;
 import id.jawa.domain.model.OrderDetails;
 import id.jawa.domain.model.ProfilePictureInfo;
 import id.jawa.domain.model.UserInfo;
+import id.jawa.feature.username.Usernames;
 import id.jawa.protocol.codec.BinaryNode;
 
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -34,6 +36,50 @@ public final class ProfileService {
      */
     public CompletableFuture<BinaryNode> updateStatus(String statusText) {
         return client.updateProfileStatus(statusText);
+    }
+
+    public CompletableFuture<Usernames.Info> getUsername() {
+        return client.getUsername();
+    }
+
+    public CompletableFuture<Usernames.Availability> checkUsernameAvailability(
+            String username) {
+        return client.checkUsernameAvailability(username);
+    }
+
+    public CompletableFuture<Void> setUsername(String username) {
+        return client.setUsername(username);
+    }
+
+    public CompletableFuture<Void> removeUsername() {
+        return client.removeUsername();
+    }
+
+    public CompletableFuture<Void> setUsernameKey(String key) {
+        return client.setUsernameKey(key);
+    }
+
+    public CompletableFuture<Void> removeUsernameKey() {
+        return client.removeUsernameKey();
+    }
+
+    public CompletableFuture<Map<String, String>> fetchUsernames(
+            Collection<String> jids) {
+        return client.fetchUsernames(jids);
+    }
+
+    public CompletableFuture<Usernames.Resolved> resolveUsername(
+            String username) {
+        return client.resolveUsername(username);
+    }
+
+    public CompletableFuture<Usernames.Resolved> resolveUsername(
+            String username, String key) {
+        return client.resolveUsername(username, key);
+    }
+
+    public Optional<String> knownUsername(String jid) {
+        return client.knownUsername(jid);
     }
 
     /**

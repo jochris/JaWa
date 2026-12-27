@@ -1,6 +1,6 @@
 package id.jawa.feature.appstate;
 
-import id.jawa.domain.store.SqliteAuthStore;
+import id.jawa.domain.store.PersistentStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,20 +24,20 @@ public final class AppStateStateStore {
     private static final Logger LOG = LoggerFactory.getLogger(AppStateStateStore.class);
 
     private final Path baseDir;
-    private final SqliteAuthStore sqliteStore;
+    private final PersistentStore persistentStore;
     private final Map<PatchName, AppStateCollectionState> cache = new LinkedHashMap<>();
 
     public AppStateStateStore(Path baseDir) {
         this(baseDir, null);
     }
 
-    public AppStateStateStore(SqliteAuthStore sqliteStore) {
-        this(null, sqliteStore);
+    public AppStateStateStore(PersistentStore persistentStore) {
+        this(null, persistentStore);
     }
 
-    public AppStateStateStore(Path baseDir, SqliteAuthStore sqliteStore) {
+    public AppStateStateStore(Path baseDir, PersistentStore persistentStore) {
         this.baseDir = baseDir;
-        this.sqliteStore = sqliteStore;
+        this.persistentStore = persistentStore;
         if (baseDir != null) {
             try {
                 Files.createDirectories(baseDir);
@@ -53,8 +53,8 @@ public final class AppStateStateStore {
         if (cached != null) return cached;
         AppStateCollectionState loaded = null;
         try {
-            if (sqliteStore != null) {
-                String[] raw = sqliteStore.loadAppStateCollectionRaw(name.wire);
+            if (persistentStore != null) {
+                String[] raw = persistentStore.loadAppStateCollectionRaw(name.wire);
                 if (raw != null) {
                     loaded = decode(raw[0] + "\n" + raw[1] + "\n" + raw[2]);
                 }
@@ -74,12 +74,12 @@ public final class AppStateStateStore {
     public synchronized void save(PatchName name, AppStateCollectionState state) {
         cache.put(name, state);
         try {
-            if (sqliteStore != null) {
+            if (persistentStore != null) {
                 StringBuilder mutations = new StringBuilder();
                 for (var entry : state.mutations().entrySet()) {
                     mutations.append(entry.getKey()).append('=').append(entry.getValue()).append('\n');
                 }
-                sqliteStore.saveAppStateCollectionRaw(name.wire, state.version(), state.hash(),
+                persistentStore.saveAppStateCollectionRaw(name.wire, state.version(), state.hash(),
                     mutations.toString());
             } else if (baseDir != null) {
                 Path tmp = baseDir.resolve(name.wire + ".state.tmp");

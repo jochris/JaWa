@@ -136,6 +136,21 @@ public final class MessageSender {
                                                   List<String> encryptionDeviceJids,
                                                   Wa.Message message,
                                                   PrivacyToken privacyToken) {
+        return buildDualIdentityStanza(store, creds, msgId, recipientBareJid,
+            wireDeviceJids, encryptionDeviceJids, message, privacyToken,
+            List.of(), Map.of());
+    }
+
+    public static Result buildDualIdentityStanza(JaWaProtocolStore store,
+                                                  AuthCreds creds,
+                                                  String msgId,
+                                                  String recipientBareJid,
+                                                  List<String> wireDeviceJids,
+                                                  List<String> encryptionDeviceJids,
+                                                  Wa.Message message,
+                                                  PrivacyToken privacyToken,
+                                                  List<BinaryNode> extraNodes,
+                                                  Map<String, String> extraAttrs) {
         Objects.requireNonNull(store);
         Objects.requireNonNull(creds);
         Objects.requireNonNull(message);
@@ -223,6 +238,7 @@ public final class MessageSender {
         }
         BinaryNode biz = BizNode.buildIfNeeded(message);
         if (biz != null) outer.add(biz);
+        if (extraNodes != null) outer.addAll(extraNodes);
 
         Map<String, String> attrs = new HashMap<>();
         attrs.put("to", recipientBareJid);
@@ -231,6 +247,7 @@ public final class MessageSender {
         if (recipientBareJid.endsWith("@lid")) {
             attrs.put("addressing_mode", "lid");
         }
+        if (extraAttrs != null) attrs.putAll(extraAttrs);
         BinaryNode stanza = new BinaryNode("message", attrs, outer);
 
         return new Result(stanza, typeMap, List.copyOf(failedRecipients));

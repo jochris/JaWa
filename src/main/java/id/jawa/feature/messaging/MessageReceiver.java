@@ -79,6 +79,14 @@ public final class MessageReceiver {
         }
 
         /** Copy with a decrypted encrypted add-on attached. */
+        public Decoded withMessage(Wa.Message newMessage, String newText,
+                                   long newTimestamp) {
+            return new Decoded(senderJid, groupJid, msgId, encType, newMessage,
+                newText, interactive, newTimestamp, addon,
+                unavailableRequestId, retryCount, statusKind, groupStatus,
+                statusMention, statusSessionScope, destinationJid);
+        }
+
         public Decoded withAddon(DecryptedAddon decryptedAddon) {
             String addonText = text;
             if (decryptedAddon != null && decryptedAddon.message() != null) {

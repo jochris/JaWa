@@ -27,7 +27,7 @@ import java.util.Map;
  * SQLite-based implementation of {@link AuthStore} providing single-file transactional storage
  * for credentials, sessions, pre-keys, sender keys, and app-state synchronization keys.
  */
-public final class SqliteAuthStore implements AuthStore, IdentityStore, MessageSecretStore, AutoCloseable {
+public final class SqliteAuthStore implements PersistentStore, AutoCloseable {
 
     private final String jdbcUrl;
 

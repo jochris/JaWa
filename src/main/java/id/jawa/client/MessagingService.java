@@ -11,6 +11,7 @@ import id.jawa.feature.status.StatusMessages;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.codec.BinaryNode;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -57,6 +58,22 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendText(String chatJid, String text) {
         return client.sendText(chatJid, text);
+    }
+
+    public CompletableFuture<String> scheduleMessage(String chatJid,
+                                                     Wa.Message msg,
+                                                     Instant sendAt) {
+        return client.scheduleMessage(chatJid, msg, sendAt);
+    }
+
+    public CompletableFuture<String> scheduleText(String chatJid, String text,
+                                                  Instant sendAt) {
+        return client.scheduleText(chatJid, text, sendAt);
+    }
+
+    public CompletableFuture<Void> unscheduleMessage(String chatJid,
+                                                     String msgId) {
+        return client.unscheduleMessage(chatJid, msgId);
     }
 
     /**

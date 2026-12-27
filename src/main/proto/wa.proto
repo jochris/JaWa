@@ -2170,6 +2170,7 @@ message Message {
     optional StatusStickerInteractionMessage statusStickerInteractionMessage = 110;
     optional PollCreationMessage pollCreationMessageV5 = 111;
     optional PollCreationMessage pollCreationMessageV6 = 119;
+    optional ConditionalRevealMessage conditionalRevealMessage = 120;
     optional PollAddOptionMessage pollAddOptionMessage = 121;
     optional FutureProofMessage audioStickerMessage = 134;
     optional FutureProofMessage audioStickerPackMessage = 142;
@@ -2376,6 +2377,17 @@ message Message {
     message CommentMessage {
         optional Message message = 1;
         optional MessageKey targetMessageKey = 2;
+    }
+
+    message ConditionalRevealMessage {
+        optional bytes encPayload = 1;
+        optional bytes encIv = 2;
+        optional ConditionalRevealMessageType conditionalRevealMessageType = 3;
+        optional string revealKeyId = 4;
+        enum ConditionalRevealMessageType {
+            UNKNOWN = 0;
+            SCHEDULED_MESSAGE = 1;
+        }
     }
 
     message ContactMessage {
@@ -3385,6 +3397,7 @@ message Message {
             AI_PSI_METADATA = 28;
             AI_QUERY_FANOUT = 29;
             GROUP_MEMBER_LABEL_CHANGE = 30;
+            MESSAGE_UNSCHEDULE = 32;
         }
     }
 

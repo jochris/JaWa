@@ -24,20 +24,20 @@ public final class FileSenderKeyStorage {
     private static final String SUFFIX = ".senderkey";
 
     private final Path baseDir;
-    private final SqliteAuthStore sqliteStore;
+    private final PersistentStore persistentStore;
     private final ConcurrentMap<SenderKeyName, byte[]> cache = new ConcurrentHashMap<>();
 
     public FileSenderKeyStorage(Path baseDir) {
         this(baseDir, null);
     }
 
-    public FileSenderKeyStorage(SqliteAuthStore sqliteStore) {
-        this(null, sqliteStore);
+    public FileSenderKeyStorage(PersistentStore persistentStore) {
+        this(null, persistentStore);
     }
 
-    public FileSenderKeyStorage(Path baseDir, SqliteAuthStore sqliteStore) {
+    public FileSenderKeyStorage(Path baseDir, PersistentStore persistentStore) {
         this.baseDir = baseDir;
-        this.sqliteStore = sqliteStore;
+        this.persistentStore = persistentStore;
         if (baseDir != null) {
             try {
                 Files.createDirectories(baseDir);
@@ -49,16 +49,16 @@ public final class FileSenderKeyStorage {
     }
 
     private void loadAll() {
-        if (sqliteStore != null) {
+        if (persistentStore != null) {
             try {
-                Map<String, byte[]> dbSenderKeys = sqliteStore.loadSenderKeys();
+                Map<String, byte[]> dbSenderKeys = persistentStore.loadSenderKeys();
                 for (var entry : dbSenderKeys.entrySet()) {
                     SenderKeyName name = decodeFilename(entry.getKey());
                     if (name != null && entry.getValue() != null) {
                         cache.put(name, entry.getValue());
                     }
                 }
-                LOG.info("Loaded {} sender-key record(s) from SQLite database", cache.size());
+                LOG.info("Loaded {} sender-key record(s) from persistent store", cache.size());
             } catch (IOException e) {
                 LOG.warn("Failed loading sender-keys from SQLite: {}", e.toString());
             }
@@ -95,8 +95,8 @@ public final class FileSenderKeyStorage {
     public void put(SenderKeyName name, byte[] record) {
         cache.put(name, record);
         String key = encodeFilename(name);
-        if (sqliteStore != null) {
-            sqliteStore.saveSenderKey(key, record);
+        if (persistentStore != null) {
+            persistentStore.saveSenderKey(key, record);
             return;
         }
         if (baseDir != null) {
@@ -115,8 +115,8 @@ public final class FileSenderKeyStorage {
     public void delete(SenderKeyName name) {
         cache.remove(name);
         String key = encodeFilename(name);
-        if (sqliteStore != null) {
-            sqliteStore.deleteSenderKey(key);
+        if (persistentStore != null) {
+            persistentStore.deleteSenderKey(key);
             return;
         }
         if (baseDir != null) {

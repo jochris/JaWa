@@ -26,20 +26,20 @@ public final class FilePreKeyStorage {
     private static final int RECORD_BYTES = KEY_BYTES * 2;
 
     private final Path baseDir;
-    private final SqliteAuthStore sqliteStore;
+    private final PersistentStore persistentStore;
     private final ConcurrentMap<Integer, KeyPair25519> cache = new ConcurrentHashMap<>();
 
     public FilePreKeyStorage(Path baseDir) {
         this(baseDir, null);
     }
 
-    public FilePreKeyStorage(SqliteAuthStore sqliteStore) {
-        this(null, sqliteStore);
+    public FilePreKeyStorage(PersistentStore persistentStore) {
+        this(null, persistentStore);
     }
 
-    public FilePreKeyStorage(Path baseDir, SqliteAuthStore sqliteStore) {
+    public FilePreKeyStorage(Path baseDir, PersistentStore persistentStore) {
         this.baseDir = baseDir;
-        this.sqliteStore = sqliteStore;
+        this.persistentStore = persistentStore;
         if (baseDir != null) {
             try {
                 Files.createDirectories(baseDir);
@@ -51,11 +51,11 @@ public final class FilePreKeyStorage {
     }
 
     private void loadAll() {
-        if (sqliteStore != null) {
+        if (persistentStore != null) {
             try {
-                Map<Integer, KeyPair25519> dbPreKeys = sqliteStore.loadPreKeys();
+                Map<Integer, KeyPair25519> dbPreKeys = persistentStore.loadPreKeys();
                 cache.putAll(dbPreKeys);
-                LOG.info("Loaded {} pre-key(s) from SQLite database", cache.size());
+                LOG.info("Loaded {} pre-key(s) from persistent store", cache.size());
             } catch (IOException e) {
                 LOG.warn("Failed loading pre-keys from SQLite: {}", e.toString());
             }
@@ -99,8 +99,8 @@ public final class FilePreKeyStorage {
 
     public void put(int id, KeyPair25519 kp) {
         cache.put(id, kp);
-        if (sqliteStore != null) {
-            sqliteStore.savePreKey(id, kp);
+        if (persistentStore != null) {
+            persistentStore.savePreKey(id, kp);
             return;
         }
         if (baseDir != null) {
@@ -121,8 +121,8 @@ public final class FilePreKeyStorage {
 
     public void remove(int id) {
         cache.remove(id);
-        if (sqliteStore != null) {
-            sqliteStore.deletePreKey(id);
+        if (persistentStore != null) {
+            persistentStore.deletePreKey(id);
             return;
         }
         if (baseDir != null) {
@@ -148,8 +148,8 @@ public final class FilePreKeyStorage {
             remove(entry.getKey());
             removedCount++;
         }
-        if (sqliteStore != null) {
-            sqliteStore.prunePreKeys(keepCount);
+        if (persistentStore != null) {
+            persistentStore.prunePreKeys(keepCount);
         }
         LOG.info("Pruned {} old pre-keys (retained highest {})", removedCount, keepCount);
     }

@@ -721,6 +721,22 @@ public class SqliteSessionExample {
 | `store.getStats()` | Returns active row counts across `credentials`, `sessions`, `prekeys`, `sender_keys`, `appstate_keys`, `lid_mappings`, `privacy_tokens`, and `message_secrets`. |
 | `store.clearAll()` | Clears all stored records and keys for clean session unpairing and reset. |
 
+#### Custom Database Store
+
+Applications with their own database can implement `PersistentStore` from `id.jawa.domain.store` and pass that instance to the `JaWaClient` constructor, with no Signal directory needed. JaWa then routes credentials, LID mappings, privacy tokens, message secrets, Signal sessions, pre-keys, sender keys, and app-state keys, collections, and metadata through the custom store instead of the built-in file or SQLite stores, which keep working unchanged.
+
+| Method group | Contract |
+| :--- | :--- |
+| `load`, `save`, `isPaired` | Credential persistence from `AuthStore`, returning null from `load` when nothing is stored yet. |
+| `loadSessions`, `saveSession`, `deleteSession` | Signal session records keyed by address, stored as opaque bytes. |
+| `loadPreKeys`, `savePreKey`, `deletePreKey`, `prunePreKeys` | One-time pre-keys by id, with pruning keeping the highest ids. |
+| `loadSenderKeys`, `saveSenderKey`, `deleteSenderKey` | Group sender-key records keyed by sender-key name, stored as opaque bytes. |
+| `loadAppStateKeys`, `saveAppStateKey`, `deleteAppStateKey` | App-state sync keys by base64 key id. |
+| `loadAppStateCollectionRaw`, `saveAppStateCollectionRaw`, `getAppStateMeta`, `putAppStateMeta` | App-state collection version, hash, and mutations, plus small metadata values. |
+| Identity and message-secret methods | LID mappings, privacy tokens, and per-message secrets from `IdentityStore` and `MessageSecretStore`. |
+
+Load methods return an empty map or list rather than null when nothing is stored, save methods upsert by key, and delete methods tolerate missing keys. Implementations should be safe for concurrent calls, since JaWa reads and writes the store from its connection and message-processing threads.
+
 [↑ Back to Feature Directory](#feature-directory)
 
 ---
@@ -1897,6 +1913,35 @@ Channel posts carry the current combined `<meta>` attributes, including
 exposes edit state, sender flag, forwards/responses counts, poll votes, raw
 meta attributes, and admin-profile metadata on `NewsletterMessage`.
 
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
+### 31. Scheduled Messages and Usernames
+
+Scheduled messages use the companion conditional-reveal flow. The content is encrypted locally with a one-time reveal key, sent as a `conditionalRevealMessage`, and WhatsApp posts it at the chosen time even while the client is offline. Text and a single non-view-once image or video can be scheduled in individual chats and groups. Incoming scheduled messages are held until WhatsApp sends the reveal key, then delivered through the normal message listener with the scheduled timestamp. A message scheduled by this client can be cancelled before it posts, and the same applies to messages scheduled from the primary phone once their post notification arrives.
+
+| Method | Description |
+| :--- | :--- |
+| `client.scheduleText(chatJid, text, sendAt)` | Schedule a text message for an `Instant` in the future, returning the message id. |
+| `client.scheduleMessage(chatJid, message, sendAt)` | Schedule a prepared text, image, or video `Wa.Message`. |
+| `client.unscheduleMessage(chatJid, msgId)` | Cancel a message scheduled by this client before it posts. |
+| `client.messages().scheduleText(...)` | The same operations through the messaging sub-service. |
+
+WhatsApp usernames are managed through MEX and looked up through USync. Usernames are sent and returned without the leading `@`, although inputs may include it. Validation follows WhatsApp Web rules for length, characters, periods, domain suffixes, and reserved words, and a username key is either four digits or six uppercase letters and digits.
+
+| Method | Description |
+| :--- | :--- |
+| `client.getUsername()` | Fetch the account username, its ACTIVE or RESERVED state, and its username key. |
+| `client.checkUsernameAvailability(username)` | Check availability and receive suggestions when the name is taken. |
+| `client.setUsername(username)` / `client.removeUsername()` | Set, change, or remove the account username. |
+| `client.setUsernameKey(key)` / `client.removeUsernameKey()` | Set or clear the key people must enter to start a chat by username. |
+| `client.resolveUsername(username, key)` | Resolve a username to the account LID, or report that a key is required. |
+| `client.fetchUsernames(jids)` | Fetch usernames for known user JIDs, with null for accounts without one. |
+| `client.profile().getUsername()` | The same operations through the profile sub-service. |
+
+[↑ Back to Feature Directory](#feature-directory)
 
 [↑ Back to Feature Directory](#feature-directory)
 

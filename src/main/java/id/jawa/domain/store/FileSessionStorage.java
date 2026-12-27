@@ -26,20 +26,20 @@ public final class FileSessionStorage {
     private static final Logger LOG = LoggerFactory.getLogger(FileSessionStorage.class);
 
     private final Path baseDir;
-    private final SqliteAuthStore sqliteStore;
+    private final PersistentStore persistentStore;
     private final ConcurrentMap<SignalProtocolAddress, byte[]> cache = new ConcurrentHashMap<>();
 
     public FileSessionStorage(Path baseDir) {
         this(baseDir, null);
     }
 
-    public FileSessionStorage(SqliteAuthStore sqliteStore) {
-        this(null, sqliteStore);
+    public FileSessionStorage(PersistentStore persistentStore) {
+        this(null, persistentStore);
     }
 
-    public FileSessionStorage(Path baseDir, SqliteAuthStore sqliteStore) {
+    public FileSessionStorage(Path baseDir, PersistentStore persistentStore) {
         this.baseDir = baseDir;
-        this.sqliteStore = sqliteStore;
+        this.persistentStore = persistentStore;
         if (baseDir != null) {
             try {
                 Files.createDirectories(baseDir);
@@ -51,16 +51,16 @@ public final class FileSessionStorage {
     }
 
     private void loadAll() {
-        if (sqliteStore != null) {
+        if (persistentStore != null) {
             try {
-                Map<String, byte[]> dbSessions = sqliteStore.loadSessions();
+                Map<String, byte[]> dbSessions = persistentStore.loadSessions();
                 for (var entry : dbSessions.entrySet()) {
                     SignalProtocolAddress addr = decodeFilename(entry.getKey());
                     if (addr != null && entry.getValue() != null) {
                         cache.put(addr, entry.getValue());
                     }
                 }
-                LOG.info("Loaded {} session record(s) from SQLite database", cache.size());
+                LOG.info("Loaded {} session record(s) from persistent store", cache.size());
             } catch (IOException e) {
                 LOG.warn("Failed loading session records from SQLite: {}", e.toString());
             }
@@ -100,6 +100,8 @@ public final class FileSessionStorage {
         }
     }
 
+
+
     public boolean contains(SignalProtocolAddress address) {
         byte[] bytes = cache.get(address);
         return bytes != null && bytes.length > 0;
@@ -109,8 +111,8 @@ public final class FileSessionStorage {
         byte[] bytes = record.serialize();
         cache.put(address, bytes);
         String key = encodeFilename(address);
-        if (sqliteStore != null) {
-            sqliteStore.saveSession(key, bytes);
+        if (persistentStore != null) {
+            persistentStore.saveSession(key, bytes);
             return;
         }
         if (baseDir != null) {
@@ -129,8 +131,8 @@ public final class FileSessionStorage {
     public void delete(SignalProtocolAddress address) {
         cache.remove(address);
         String key = encodeFilename(address);
-        if (sqliteStore != null) {
-            sqliteStore.deleteSession(key);
+        if (persistentStore != null) {
+            persistentStore.deleteSession(key);
             return;
         }
         if (baseDir != null) {
