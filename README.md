@@ -2009,6 +2009,23 @@ A galaxy message is an interactive native-flow message whose single `galaxy_mess
 
 ---
 
+### 36. AB Props Sync
+
+Server-driven experiment flags are fetched over the `abt` IQ on login and cached in memory, with the stored hash sent back on later fetches so the server can answer with a delta. Props travel as numeric config codes with string values, and typed readers parse booleans, integers, longs, and decimals with caller defaults for codes the server did not send. JaWa gates its own trusted-contact token behaviour on the known codes for 1:1 sends and profile-picture queries, matching WhatsApp Web defaults until the first sync lands.
+
+| Method | Description |
+| :--- | :--- |
+| `client.fetchAbProps()` | Fetch or delta-refresh the AB props catalog. |
+| `client.abProps()` | Current cached snapshot with hash, refresh, and props. |
+| `client.abPropBool(code, fallback)` | Boolean prop by numeric config code. |
+| `client.abPropInt(code, fallback)` | Integer prop by numeric config code. |
+| `client.abPropValue(code)` | Raw string value, or null when absent. |
+| `Listener.onAbProps(snapshot)` | Receive each applied full or delta sync. |
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.

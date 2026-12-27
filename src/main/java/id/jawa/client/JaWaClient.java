@@ -48,6 +48,7 @@ import id.jawa.domain.store.InMemorySenderKeyStore;
 import id.jawa.domain.store.InMemorySignalKeyStore;
 import id.jawa.domain.store.SignalKeyStore;
 import id.jawa.domain.store.PersistentStore;
+import id.jawa.feature.abprops.AbProps;
 import id.jawa.feature.appstate.AppStateActions;
 import id.jawa.feature.appstate.AppStateKey;
 import id.jawa.feature.appstate.AppStateManager;
@@ -270,6 +271,8 @@ public final class JaWaClient implements AutoCloseable {
 
         default void onCallRelay(String callId, CallMedia.Relay relay) {}
 
+        default void onAbProps(AbProps.Snapshot snapshot) {}
+
         /**
          * Called when a delivery, read, or playback receipt is received.
          *
@@ -382,6 +385,7 @@ public final class JaWaClient implements AutoCloseable {
     private AppStateManager appStateManager;
     private JaWaProtocolStore protocolStore;
     private KyberPreKeyStore kyberPreKeyStore;
+    private final AbProps.Cache abPropsCache = new AbProps.Cache();
     private PairingCodeHandler pairCodeHandler;
     private final PasskeyPairing passkeyPairing = new PasskeyPairing();
     private volatile PasskeyPairing.AssertionSigner passkeyAssertionSigner;
@@ -1541,6 +1545,42 @@ public final class JaWaClient implements AutoCloseable {
             }
             return all;
         });
+    }
+
+    public CompletableFuture<AbProps.Snapshot> fetchAbProps() {
+        String hash = abPropsCache.seeded() ? abPropsCache.hash() : null;
+        return sendIqAsync(AbProps.buildQuery(newIqId(), hash, abPropsCache.refreshId()))
+            .thenApply(resp -> {
+                if ("error".equals(resp.attr("type"))) {
+                    throw new IllegalStateException("ab props sync rejected: " + resp);
+                }
+                AbProps.Snapshot parsed = AbProps.parseResponse(resp);
+                if (parsed == null) {
+                    throw new IllegalStateException("ab props response missing props node");
+                }
+                AbProps.Snapshot applied = abPropsCache.apply(parsed);
+                LOG.info("AB props sync: {} prop(s), delta={}, hash={}",
+                    applied.props().size(), parsed.delta(), applied.hash());
+                try { listener.onAbProps(applied); }
+                catch (Throwable t) { LOG.warn("listener.onAbProps threw", t); }
+                return applied;
+            });
+    }
+
+    public AbProps.Snapshot abProps() {
+        return abPropsCache.snapshot();
+    }
+
+    public boolean abPropBool(int code, boolean fallback) {
+        return abPropsCache.bool(code, fallback);
+    }
+
+    public int abPropInt(int code, int fallback) {
+        return abPropsCache.integer(code, fallback);
+    }
+
+    public String abPropValue(int code) {
+        return abPropsCache.value(code);
     }
 
     /** Writes one app-state mutation patch (syncs first, retries once on conflict). */
@@ -2849,6 +2889,7 @@ public final class JaWaClient implements AutoCloseable {
     public CompletableFuture<String> fetchProfilePictureUrl(String targetJid) {
         String iqId = newIqId();
         List<BinaryNode> pictureChildren = privacyTokenEligible(targetJid)
+            && abPropBool(AbProps.PROFILE_PIC_PRIVACY_TOKEN, true)
             ? identityManager.validPrivacyToken(targetJid)
                 .map(t -> List.of(PrivacyTokenStanzas.timestampedToken(t)))
                 .orElse(null)
@@ -3197,6 +3238,7 @@ public final class JaWaClient implements AutoCloseable {
                 messageSendLock.lock();
                 try {
                     PrivacyToken privacyToken = privacyTokenEligible(toUser)
+                        && abPropBool(AbProps.PRIVACY_TOKEN_ON_1TO1, true)
                         && !outboundMsg.hasProtocolMessage()
                         ? identityManager.validPrivacyToken(toUser).orElse(null)
                         : null;
@@ -4746,6 +4788,10 @@ public final class JaWaClient implements AutoCloseable {
             sendActivePassive();
             sendPresenceAvailable();
             listener.onConnected();
+            fetchAbProps().exceptionally(err -> {
+                LOG.warn("AB props sync failed: {}", err.toString());
+                return null;
+            });
             uploadPreKeys();
             uploadKyberPreKeys();
             return true;
@@ -6269,6 +6315,7 @@ public final class JaWaClient implements AutoCloseable {
         String iqId = newIqId();
         String type = preview ? "preview" : "image";
         List<BinaryNode> pictureChildren = privacyTokenEligible(targetJid)
+            && abPropBool(AbProps.PROFILE_PIC_PRIVACY_TOKEN, true)
             ? identityManager.validPrivacyToken(targetJid)
                 .map(t -> List.of(PrivacyTokenStanzas.timestampedToken(t)))
                 .orElse(null)
