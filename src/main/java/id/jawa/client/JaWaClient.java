@@ -56,6 +56,8 @@ import id.jawa.feature.appstate.AppStateStateStore;
 import id.jawa.feature.appstate.FileAppStateKeyStorage;
 import id.jawa.feature.appstate.PatchName;
 import id.jawa.feature.bot.BotMessages;
+import id.jawa.feature.call.CallMedia;
+import id.jawa.feature.call.CallSignaling;
 import id.jawa.feature.business.AutomatedMessages;
 import id.jawa.feature.business.BusinessStanzas;
 import id.jawa.feature.interactive.InteractiveMessages;
@@ -264,6 +266,10 @@ public final class JaWaClient implements AutoCloseable {
          */
         default void onBotChunk(BotMessages.Chunk chunk) {}
 
+        default void onCall(CallSignaling.Event event) {}
+
+        default void onCallRelay(String callId, CallMedia.Relay relay) {}
+
         /**
          * Called when a delivery, read, or playback receipt is received.
          *
@@ -464,6 +470,19 @@ public final class JaWaClient implements AutoCloseable {
     private final ChatService chatService = new ChatService(this);
     private final PrivacyService privacyService = new PrivacyService(this);
     private final BusinessService businessService = new BusinessService(this);
+    private final CallService callService = new CallService(this);
+    private final ConcurrentHashMap<String, CallSignaling.Info> activeCallMap =
+        new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CallMedia.Relay> callRelayMap =
+        new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> pendingCallAckMap =
+        new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, List<String>> callDestinationMap =
+        new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CallMedia.Session> callMediaMap =
+        new ConcurrentHashMap<>();
+    private final java.util.Set<String> callRelayLatencySent =
+        ConcurrentHashMap.newKeySet();
     private final AutomatedMessages automatedMessages = new AutomatedMessages();
 
     private final ConcurrentHashMap<String, GroupListQuery.GroupInfo>
@@ -1202,6 +1221,8 @@ public final class JaWaClient implements AutoCloseable {
      * @return BusinessService domain instance
      */
     public BusinessService business() { return businessService; }
+
+    public CallService calls() { return callService; }
 
     /** Local greeting/away automation state (not synced; see AutomatedMessages). */
     public AutomatedMessages automatedMessages() { return automatedMessages; }
@@ -4720,6 +4741,21 @@ public final class JaWaClient implements AutoCloseable {
                     dmRecipient);
                 issuePrivacyTokens(List.of(dmRecipient));
             }
+            if ("call".equals(node.attr("class"))) {
+                String callId = ackId == null ? null : pendingCallAckMap.remove(ackId);
+                CallMedia.Relay relay = CallMedia.parseRelay(node);
+                if (relay != null) {
+                    if (callId == null) callId = relay.callId();
+                    if (callId != null) {
+                        callRelayMap.put(callId, relay);
+                        try {
+                            listener.onCallRelay(callId, relay);
+                        } catch (Throwable t) {
+                            LOG.warn("Failed to dispatch onCallRelay", t);
+                        }
+                    }
+                }
+            }
             String from = node.attr("from");
             String phash = node.attr("phash");
             if (from != null && phash != null && !phash.isEmpty()) {
@@ -4813,6 +4849,11 @@ public final class JaWaClient implements AutoCloseable {
                     });
                 }
             }
+            return false;
+        }
+
+        if ("call".equals(node.tag())) {
+            handleCallStanza(node);
             return false;
         }
 
@@ -6749,20 +6790,313 @@ public final class JaWaClient implements AutoCloseable {
         return sendIqAsync(iq).thenApply(resp -> null);
     }
 
+    public List<CallSignaling.Info> activeCalls() {
+        return List.copyOf(activeCallMap.values());
+    }
+
+    private String ownCallCreator() {
+        if (creds != null && creds.meLid != null && !creds.meLid.isBlank()) {
+            Jid lid = Jid.parse(creds.meLid);
+            if (lid != null) return lid.user() + ":" + lid.device() + "@lid";
+        }
+        Jid me = creds == null ? null : Jid.parse(creds.meJid);
+        if (me == null) throw new IllegalStateException("Not logged in");
+        return me.user() + ":" + me.device() + "@" + Jid.SERVER_WHATSAPP;
+    }
+
+    private String resolveCallPeer(String peerJid) {
+        String bare = Jid.bare(peerJid);
+        if (bare == null) throw new IllegalArgumentException("invalid peer JID");
+        if (bare.endsWith("@lid")) return bare;
+        return identityManager.lidForPn(bare).orElse(bare);
+    }
+
+    public CompletableFuture<CallSignaling.Info> startCall(String peerJid, boolean video) {
+        if (creds == null || creds.meJid == null) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Not logged in"));
+        }
+        String peer = resolveCallPeer(peerJid);
+        String creator = ownCallCreator();
+        String callId = CallSignaling.newCallId();
+        byte[] callKey = CallSignaling.newCallKey();
+        return queryDevices(List.of(peer)).thenCompose(devicesMap -> {
+            var devices = devicesMap.getOrDefault(peer, List.of());
+            if (devices.isEmpty()) {
+                return CompletableFuture.failedFuture(
+                    new IllegalStateException("no devices found for " + peer));
+            }
+            Jid base = Jid.parse(peer);
+            List<String> deviceJids = new ArrayList<>();
+            for (var d : devices) {
+                deviceJids.add(d.asJid(base.user(), base.server()).asString());
+            }
+            return fetchBundlesAndInstallSessions(deviceJids).thenApply(addresses -> {
+                messageSendLock.lock();
+                try {
+                    var keyNode = MessageSender.buildCallKeyNode(
+                        protocolStore, deviceJids,
+                        CallSignaling.callKeyMessage(callKey));
+                    byte[] privacy = null;
+                    if (privacyTokenEligible(peer)) {
+                        privacy = identityManager.validPrivacyToken(peer)
+                            .filter(PrivacyToken::hasToken)
+                            .map(PrivacyToken::token).orElse(null);
+                    }
+                    byte[] deviceIdentity = keyNode.includeDeviceIdentity()
+                        && creds.account != null
+                        ? MessageSender.encodeDeviceIdentityForSend(creds.account)
+                        : null;
+                    String offerStanzaId = generateMessageId();
+                    pendingCallAckMap.put(offerStanzaId, callId);
+                    callDestinationMap.put(callId, List.copyOf(deviceJids));
+                    send(CallSignaling.offer(offerStanzaId, peer, callId,
+                        creator, video, privacy, keyNode.node(), deviceIdentity));
+                    CallSignaling.Info info = new CallSignaling.Info(callId, peer,
+                        creator, true, video, CallSignaling.State.OUTGOING, callKey);
+                    activeCallMap.put(callId, info);
+                    LOG.info("Sent call offer id={} to={} video={} devices={}",
+                        callId, peer, video, deviceJids.size());
+                    return info;
+                } finally {
+                    messageSendLock.unlock();
+                }
+            });
+        });
+    }
+
+    private CallSignaling.Info requireCall(String callId) {
+        CallSignaling.Info info = activeCallMap.get(callId);
+        if (info == null) throw new IllegalStateException("unknown call " + callId);
+        return info;
+    }
+
+    public CompletableFuture<Void> preacceptCall(String callId) {
+        CallSignaling.Info info = requireCall(callId);
+        send(CallSignaling.preaccept(generateMessageId(), info.peerJid(),
+            callId, info.creator(), info.video()));
+        activeCallMap.put(callId, info.withState(CallSignaling.State.RINGING));
+        return CompletableFuture.completedFuture(null);
+    }
+
+    public CompletableFuture<Void> acceptCall(String callId) {
+        CallSignaling.Info info = requireCall(callId);
+        send(CallSignaling.accept(generateMessageId(), info.peerJid(),
+            callId, info.creator(), info.video()));
+        activeCallMap.put(callId, info.withState(CallSignaling.State.ACCEPTED));
+        return CompletableFuture.completedFuture(null);
+    }
+
+    public CompletableFuture<Void> rejectCall(String callId) {
+        CallSignaling.Info info = requireCall(callId);
+        send(CallSignaling.reject(generateMessageId(), info.peerJid(),
+            callId, info.creator()));
+        activeCallMap.remove(callId);
+        closeCallMedia(callId);
+        return CompletableFuture.completedFuture(null);
+    }
+
     public CompletableFuture<Void> rejectCall(String callFrom, String callId) {
         if (creds == null || creds.meJid == null) {
             return CompletableFuture.failedFuture(new IllegalStateException("Not logged in"));
         }
-        String ownJid = Jid.bare(creds.meJid);
         String cleanFrom = Jid.bare(callFrom);
-        BinaryNode rejectNode = new BinaryNode("reject",
-            Map.of("call-id", callId, "call-creator", cleanFrom, "count", "0"),
-            null);
-        BinaryNode callNode = new BinaryNode("call",
-            Map.of("id", generateMessageId(), "from", ownJid, "to", cleanFrom),
-            List.of(rejectNode));
-        send(callNode);
+        CallSignaling.Info info = activeCallMap.remove(callId);
+        String creator = info != null ? info.creator() : cleanFrom;
+        send(CallSignaling.reject(generateMessageId(), cleanFrom, callId, creator));
         return CompletableFuture.completedFuture(null);
+    }
+
+    public CompletableFuture<Void> terminateCall(String callId, String reason) {
+        CallSignaling.Info info = requireCall(callId);
+        send(CallSignaling.terminate(generateMessageId(), info.peerJid(),
+            callId, info.creator(), reason));
+        activeCallMap.remove(callId);
+        closeCallMedia(callId);
+        return CompletableFuture.completedFuture(null);
+    }
+
+    public CompletableFuture<Void> muteCall(String callId, boolean muted) {
+        CallSignaling.Info info = requireCall(callId);
+        send(CallSignaling.mute(generateMessageId(), info.peerJid(),
+            callId, info.creator(), muted));
+        return CompletableFuture.completedFuture(null);
+    }
+
+    public CallMedia.Relay callRelay(String callId) {
+        return callRelayMap.get(callId);
+    }
+
+    public CompletableFuture<CallMedia.Session> startCallMedia(
+            String callId, CallMedia.Listener listener) {
+        CallSignaling.Info info = requireCall(callId);
+        CallMedia.Relay relay = callRelayMap.get(callId);
+        if (relay == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalStateException("relay allocation not received for " + callId));
+        }
+        if (info.callKey() == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalStateException("call key not available for " + callId));
+        }
+        CallMedia.Session existing = callMediaMap.get(callId);
+        if (existing != null) return CompletableFuture.completedFuture(existing);
+        try {
+            String self = info.outgoing() ? info.creator() : ownCallCreator();
+            String peer = info.outgoing() ? info.peerJid() : info.creator();
+            CallMedia.Listener wrapped = new CallMedia.Listener() {
+                @Override public void onReady(CallMedia.Endpoint endpoint) {
+                    sendCallRelayLatency(callId);
+                    if (listener != null) listener.onReady(endpoint);
+                }
+                @Override public void onFrame(byte[] frame, int sequence,
+                                              long timestamp, int ssrc) {
+                    if (listener != null) listener.onFrame(frame, sequence, timestamp, ssrc);
+                }
+                @Override public void onRtcp(byte[] packet) {
+                    if (listener != null) listener.onRtcp(packet);
+                }
+                @Override public void onAllocateError(int code, String reason) {
+                    if (listener != null) listener.onAllocateError(code, reason);
+                }
+                @Override public void onError(Throwable error) {
+                    if (listener != null) listener.onError(error);
+                }
+            };
+            CallMedia.Session session = CallMedia.Session.udp(callId, self, peer,
+                info.callKey(), relay, wrapped);
+            callMediaMap.put(callId, session);
+            session.start();
+            return CompletableFuture.completedFuture(session);
+        } catch (Exception e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    public CallMedia.Session callMedia(String callId) {
+        return callMediaMap.get(callId);
+    }
+
+    public void sendCallRelayLatency(String callId) {
+        CallSignaling.Info info = activeCallMap.get(callId);
+        CallMedia.Session session = callMediaMap.get(callId);
+        if (info == null || session == null || !session.ready()) return;
+        List<String> destinations = callRelayLatencySent.add(callId)
+            ? callDestinationMap.get(callId) : null;
+        send(CallSignaling.relayLatency(generateMessageId(), info.peerJid(),
+            callId, info.creator(), session.endpoint(), session.rttMs(),
+            destinations));
+    }
+
+    private void closeCallMedia(String callId) {
+        CallMedia.Session session = callMediaMap.remove(callId);
+        if (session != null) session.close();
+        callRelayMap.remove(callId);
+        callDestinationMap.remove(callId);
+        callRelayLatencySent.remove(callId);
+    }
+
+    private void handleCallStanza(BinaryNode node) {
+        CallSignaling.Event event = CallSignaling.parse(node);
+        if (event == null) return;
+        try { sendAck(node); } catch (Throwable t) {
+            LOG.warn("Failed to ack call stanza", t);
+        }
+        CallMedia.Relay stanzaRelay = CallMedia.parseRelay(node);
+        if (stanzaRelay != null && event.callId() != null) {
+            callRelayMap.put(event.callId(), stanzaRelay);
+            try {
+                listener.onCallRelay(event.callId(), stanzaRelay);
+            } catch (Throwable t) {
+                LOG.warn("Failed to dispatch onCallRelay", t);
+            }
+        }
+        if (event.kind() == CallSignaling.Kind.OFFER) {
+            try { send(CallSignaling.offerReceipt(event)); } catch (Throwable t) {
+                LOG.warn("Failed to send call offer receipt", t);
+            }
+            byte[] callKey = decryptCallKey(event);
+            activeCallMap.put(event.callId(), new CallSignaling.Info(
+                event.callId(), Jid.bare(event.from()), event.creator(),
+                false, event.video(), CallSignaling.State.INCOMING, callKey));
+        } else if (event.callId() != null) {
+            CallSignaling.Info info = activeCallMap.get(event.callId());
+            if (info != null) {
+                switch (event.kind()) {
+                    case PREACCEPT -> {
+                        activeCallMap.put(event.callId(),
+                            info.withState(CallSignaling.State.RINGING));
+                        sendCallRelayLatency(event.callId());
+                    }
+                    case RELAY_LATENCY -> sendCallRelayLatency(event.callId());
+                    case ACCEPT -> {
+                        activeCallMap.put(event.callId(),
+                            info.withState(CallSignaling.State.ACCEPTED));
+                        CallMedia.Session session = callMediaMap.get(event.callId());
+                        if (session != null && event.from() != null) {
+                            session.updatePeer(event.from());
+                        }
+                        try {
+                            send(CallSignaling.mute(generateMessageId(),
+                                info.peerJid(), event.callId(), info.creator(), false));
+                        } catch (Throwable t) {
+                            LOG.warn("Failed to send call mute state", t);
+                        }
+                    }
+                    case REJECT, TERMINATE -> {
+                        activeCallMap.remove(event.callId());
+                        closeCallMedia(event.callId());
+                    }
+                    default -> {}
+                }
+            }
+        }
+        LOG.info("Call {} id={} from={} video={}", event.kind(),
+            event.callId(), event.from(), event.video());
+        try {
+            listener.onCall(event);
+        } catch (Throwable t) {
+            LOG.warn("Failed to dispatch onCall", t);
+        }
+    }
+
+    private byte[] decryptCallKey(CallSignaling.Event event) {
+        try {
+            BinaryNode action = event.raw().childrenList().stream()
+                .filter(c -> "offer".equals(c.tag())).findFirst().orElse(null);
+            if (action == null) return null;
+            BinaryNode enc = action.child("enc");
+            if (enc == null) {
+                BinaryNode destination = action.child("destination");
+                if (destination != null) {
+                    for (BinaryNode to : destination.children("to")) {
+                        enc = to.child("enc");
+                        if (enc != null) break;
+                    }
+                }
+            }
+            if (enc == null || enc.bytesContent() == null) return null;
+            Jid sender = Jid.parse(event.creator());
+            if (sender == null) sender = Jid.parse(event.from());
+            if (sender == null) return null;
+            var addr = SessionBootstrap.addressFor(sender);
+            byte[] padded = switch (enc.attr("type", "")) {
+                case "pkmsg" -> new org.whispersystems.libsignal.SessionCipher(
+                    protocolStore, addr).decrypt(
+                    new org.whispersystems.libsignal.protocol.PreKeySignalMessage(
+                        enc.bytesContent()));
+                case "msg" -> new org.whispersystems.libsignal.SessionCipher(
+                    protocolStore, addr).decrypt(
+                    new org.whispersystems.libsignal.protocol.SignalMessage(
+                        enc.bytesContent()));
+                default -> null;
+            };
+            if (padded == null) return null;
+            Wa.Message message = Wa.Message.parseFrom(MessageEncoder.unpad(padded));
+            return CallSignaling.extractCallKey(message);
+        } catch (Throwable t) {
+            LOG.warn("Failed to decrypt call key for {}: {}", event.callId(), t.toString());
+            return null;
+        }
     }
 
     public CompletableFuture<Long> subscribeNewsletterLiveUpdates(String newsletterJid) {

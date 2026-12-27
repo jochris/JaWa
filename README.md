@@ -1967,6 +1967,32 @@ Link preview cards ride on an `ExtendedTextMessage` with matched text, title, an
 
 ---
 
+### 34. Call Signaling and Media
+
+One-to-one call signaling runs over the same companion connection. Incoming call stanzas are acknowledged, offers get an offer receipt, the per-device encrypted call key is decrypted when present, and every action is delivered to the listener as a `CallSignaling.Event` with kind offer, preaccept, accept, reject, terminate, transport, relay latency, or mute. Outgoing calls resolve the peer LID, enumerate the peer devices, establish Signal sessions, and send an offer carrying a fresh 32-byte call key encrypted for each device, with audio advertised at 8000 and 16000 Hz and an optional video marker.
+
+The offer acknowledgement relay allocation is parsed and delivered through `Listener.onCallRelay`. `startCallMedia` opens the relay media session in pure Java: private STUN allocate with relay token, stream subscription, connection ID, and message integrity, binding replies, keepalives, relay-latency reporting on preaccept, RTP payload type 120 with the WARP header extension, E2E SRTP with the 4-byte WARP integrity tag, native-form SRTCP, and RTCP SDES, transport feedback, stream hello, and application feedback at the observed cadence. Applications supply encoded 60 ms audio frames through `CallMedia.Session.sendFrame`, or PCM through their own `CallMedia.EncodedAudioCodec`, and receive decrypted downlink frames through `CallMedia.Listener.onFrame`. WhatsApp audio is MLow, a Meta Opus variant, so plain Opus frames are not guaranteed to play on the official client, and the WebRTC DataChannel relay transport used by web clients is not implemented yet, the built-in transport is raw UDP to the relay endpoint.
+
+| Method | Description |
+| :--- | :--- |
+| `client.startCall(peerJid, video)` | Start an outgoing call offer and return its `CallSignaling.Info`. |
+| `client.preacceptCall(callId)` | Signal ringing for an incoming call. |
+| `client.acceptCall(callId)` | Answer an incoming call at the signaling level. |
+| `client.rejectCall(callId)` | Decline an incoming call. |
+| `client.terminateCall(callId, reason)` | End an outgoing or accepted call. |
+| `client.muteCall(callId, muted)` | Send a mute state change. |
+| `client.activeCalls()` | List calls JaWa currently tracks. |
+| `client.calls()` | The same operations through the call sub-service. |
+| `client.callRelay(callId)` | Relay allocation parsed from the offer acknowledgement. |
+| `client.startCallMedia(callId, listener)` | Open the relay STUN and SRTP media session for a tracked call. |
+| `client.callMedia(callId)` | The open media session for a call, when present. |
+| `Listener.onCall(event)` | Receive every parsed call signaling event. |
+| `Listener.onCallRelay(callId, relay)` | Receive the relay allocation for a call. |
+
+[↑ Back to Feature Directory](#feature-directory)
+
+---
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.

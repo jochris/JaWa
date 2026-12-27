@@ -56,6 +56,44 @@ public final class MessageSender {
         return attrs;
     }
 
+    public record CallKeyNode(BinaryNode node, List<String> failedRecipients,
+                              boolean includeDeviceIdentity) {}
+
+    public static CallKeyNode buildCallKeyNode(JaWaProtocolStore store,
+                                               List<String> deviceJids,
+                                               Wa.Message callKeyMessage) {
+        Objects.requireNonNull(store);
+        Objects.requireNonNull(callKeyMessage);
+        byte[] plaintext = MessageEncoder.encode(callKeyMessage);
+        List<BinaryNode> destinations = new ArrayList<>();
+        List<String> failed = new ArrayList<>();
+        boolean includeDeviceIdentity = false;
+        BinaryNode single = null;
+        for (String dj : deviceJids) {
+            Jid jid = Jid.parse(dj);
+            if (jid == null) continue;
+            try {
+                EncryptedPayload payload = encryptFor(store, jid, plaintext);
+                if ("pkmsg".equals(payload.type())) includeDeviceIdentity = true;
+                Map<String, String> attrs = encAttrs(payload);
+                attrs.put("count", "0");
+                BinaryNode enc = new BinaryNode("enc", attrs, payload.ciphertext());
+                single = enc;
+                destinations.add(new BinaryNode("to", Map.of("jid", dj), List.of(enc)));
+            } catch (UntrustedIdentityException | IllegalArgumentException e) {
+                failed.add(dj);
+                LOG.warn("Call key encrypt failed for {}: {}", dj, e.toString());
+            }
+        }
+        if (destinations.isEmpty()) {
+            throw new IllegalStateException("No call recipients could be encrypted for");
+        }
+        BinaryNode node = destinations.size() == 1
+            ? single
+            : new BinaryNode("destination", Map.of(), destinations);
+        return new CallKeyNode(node, List.copyOf(failed), includeDeviceIdentity);
+    }
+
     public static Result buildStanza(JaWaProtocolStore store,
                                      AuthCreds creds,
                                      String msgId,
@@ -391,7 +429,7 @@ public final class MessageSender {
             ? CiphertextMessage.PREKEY_TYPE : CiphertextMessage.WHISPER_TYPE), List.of());
     }
 
-    static byte[] encodeDeviceIdentityForSend(byte[] fullAccountBytes) {
+    public static byte[] encodeDeviceIdentityForSend(byte[] fullAccountBytes) {
         try {
             Wa.ADVSignedDeviceIdentity full = Wa.ADVSignedDeviceIdentity.parseFrom(fullAccountBytes);
             Wa.ADVSignedDeviceIdentity.Builder b = Wa.ADVSignedDeviceIdentity.newBuilder()
