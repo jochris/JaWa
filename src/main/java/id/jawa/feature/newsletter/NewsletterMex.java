@@ -116,8 +116,11 @@ public final class NewsletterMex {
 
     public static String fetchVars(String key, boolean invite) {
         return "{\"fetch_creation_time\":true,\"fetch_full_image\":true,"
-            + "\"fetch_viewer_metadata\":true,\"input\":{\"key\":" + jsonString(key)
-            + ",\"type\":" + jsonString(invite ? "INVITE" : "JID") + "}}";
+            + "\"fetch_pinned_messages\":false,\"fetch_status_metadata\":false,"
+            + "\"fetch_viewer_metadata\":true,\"fetch_wamo_sub\":false,"
+            + "\"input\":{\"key\":" + jsonString(key)
+            + ",\"type\":" + jsonString(invite ? "INVITE" : "JID")
+            + ",\"view_role\":\"GUEST\"}}";
     }
 
     public static String followersVars(String newsletterJid, int count) {
@@ -168,7 +171,10 @@ public final class NewsletterMex {
         if (root == null) return null;
         Map<String, Object> envelope = firstMap(root,
             "xwa2_newsletter_create", "xwa2_newsletter_update", "xwa2_newsletter");
-        if (envelope == null) envelope = root;
+        if (envelope == null) {
+            if (root.containsKey("errors") || root.containsKey("data")) return null;
+            envelope = root;
+        }
         return metadataFromEnvelope(envelope, fallbackJid);
     }
 
@@ -187,6 +193,7 @@ public final class NewsletterMex {
             Map<String, Object> pic = map(meta.get("picture"));
             if (pic == null) pic = map(meta.get("preview"));
             if (pic != null) picture = str(pic.get("direct_path"));
+            if (picture != null && picture.isBlank()) picture = null;
         }
         String role = viewer != null ? str(viewer.get("role")) : null;
         boolean muted = false;

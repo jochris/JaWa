@@ -148,9 +148,19 @@ public final class MessagingService {
         return client.sendBotPrompt(botJid, personaId, text);
     }
 
+    public CompletableFuture<String> sendBotPrompt(
+            String botJid, String personaId, String text, String threadId) {
+        return client.sendBotPrompt(botJid, personaId, text, threadId);
+    }
+
     /** Prompts Meta AI with discovery and fallback identity. */
     public CompletableFuture<String> sendMetaAiPrompt(String text) {
         return client.sendMetaAiPrompt(text);
+    }
+
+    public CompletableFuture<String> sendMetaAiPrompt(String text,
+                                                      String threadId) {
+        return client.sendMetaAiPrompt(text, threadId);
     }
 
     /** Invokes a bot inline in a group via mention plus sidecar. */

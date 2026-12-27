@@ -55,6 +55,36 @@ class NewsletterTest {
     }
 
     @Test
+    void fetchVarsAndParseFetchEnvelopeMetadata() {
+        String vars = NewsletterMex.fetchVars("123@newsletter", false);
+        assertThat(vars).contains("\"fetch_pinned_messages\":false")
+            .contains("\"fetch_status_metadata\":false")
+            .contains("\"fetch_wamo_sub\":false")
+            .contains("\"view_role\":\"GUEST\"");
+        String json = """
+            {"data":{"xwa2_newsletter":{"id":"123@newsletter",
+             "thread_metadata":{"name":{"text":"Astralune"},"description":{"text":"News"},
+              "invite":"ABC123","creation_time":"1700000000","subscribers_count":"42",
+              "picture":{"direct_path":""}},
+             "viewer_metadata":{"role":"OWNER",
+              "settings":[{"type":"MUTE_FOLLOWER_ACTIVITY","value":"OFF"}]}}}}
+            """;
+        NewsletterMetadata meta = NewsletterMex.parseMetadata(json, "123@newsletter");
+        assertThat(meta).isNotNull();
+        assertThat(meta.name()).isEqualTo("Astralune");
+        assertThat(meta.description()).isEqualTo("News");
+        assertThat(meta.inviteCode()).isEqualTo("ABC123");
+        assertThat(meta.creationTime()).isEqualTo(1700000000L);
+        assertThat(meta.subscriberCount()).isEqualTo(42);
+        assertThat(meta.role()).isEqualTo("OWNER");
+        assertThat(meta.muted()).isFalse();
+        assertThat(meta.pictureUrl()).isNull();
+        assertThat(NewsletterMex.parseMetadata(
+            "{\"data\":null,\"errors\":[{\"message\":\"Bad Request\"}]}",
+            "123@newsletter")).isNull();
+    }
+
+    @Test
     void parseFollowersAdminAndInvites() {
         String followers = """
             {"xwa2_newsletter_followers":{"followers":{"edges":[

@@ -353,6 +353,12 @@ public final class JaWaClient implements AutoCloseable {
     private final Set<String> privacyTokenIssuanceInFlight = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, String> pendingDmRecipients =
         new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> botThreadIds =
+        new ConcurrentHashMap<>();
+    private record PendingBotChunk(BinaryNode stanza,
+                                   BotMessages.MsmsgStanza msmsg) {}
+    private final ConcurrentHashMap<String, java.util.List<PendingBotChunk>>
+        pendingBotChunks = new ConcurrentHashMap<>();
     private SignalKeyStore signalStore = new InMemorySignalKeyStore();
     private InMemorySenderKeyStore senderKeyStore = new InMemorySenderKeyStore();
     private final Path signalDir;
@@ -1367,6 +1373,83 @@ public final class JaWaClient implements AutoCloseable {
         }
     }
 
+    private void learnBotThreadFrom(MessageReceiver.Decoded decoded) {
+        if (decoded.message() == null) return;
+        learnBotThreadFromMessage(decoded.message(), decoded.chatJid());
+    }
+
+    private void learnBotThreadFromMessage(Wa.Message message,
+                                           String chatJid) {
+        if (message == null) return;
+        if (message.hasMessageContextInfo()) {
+            for (Wa.ThreadID thread : message.getMessageContextInfo()
+                    .getThreadIdList()) {
+                if (thread.getThreadType() != Wa.ThreadID.ThreadType.AI_THREAD
+                        || !thread.hasThreadKey()) continue;
+                String remoteJid = thread.getThreadKey().getRemoteJid();
+                String threadId = thread.getThreadKey().getId();
+                String botJid = BotMessages.isBotJid(remoteJid)
+                    ? remoteJid
+                    : BotMessages.isBotJid(chatJid) ? chatJid : null;
+                if (botJid != null && threadId != null
+                        && !threadId.isBlank()) {
+                    String previous = botThreadIds.put(
+                        BotMessages.bare(botJid), threadId);
+                    if (!threadId.equals(previous)) {
+                        LOG.info("Learned bot thread for {} from own message",
+                            BotMessages.bare(botJid));
+                    }
+                }
+            }
+        }
+        Wa.Message inner = null;
+        if (message.hasDeviceSentMessage()
+                && message.getDeviceSentMessage().hasMessage()) {
+            inner = message.getDeviceSentMessage().getMessage();
+            String destination = message.getDeviceSentMessage()
+                .getDestinationJid();
+            if (destination != null && !destination.isBlank()) {
+                chatJid = destination;
+            }
+        } else if (message.hasBotInvokeMessage()
+                && message.getBotInvokeMessage().hasMessage()) {
+            inner = message.getBotInvokeMessage().getMessage();
+        } else if (message.hasBotForwardedMessage()
+                && message.getBotForwardedMessage().hasMessage()) {
+            inner = message.getBotForwardedMessage().getMessage();
+        } else if (message.hasEphemeralMessage()
+                && message.getEphemeralMessage().hasMessage()) {
+            inner = message.getEphemeralMessage().getMessage();
+        } else if (message.hasViewOnceMessage()
+                && message.getViewOnceMessage().hasMessage()) {
+            inner = message.getViewOnceMessage().getMessage();
+        } else if (message.hasViewOnceMessageV2()
+                && message.getViewOnceMessageV2().hasMessage()) {
+            inner = message.getViewOnceMessageV2().getMessage();
+        } else if (message.hasDocumentWithCaptionMessage()
+                && message.getDocumentWithCaptionMessage().hasMessage()) {
+            inner = message.getDocumentWithCaptionMessage().getMessage();
+        } else if (message.hasEditedMessage()
+                && message.getEditedMessage().hasMessage()) {
+            inner = message.getEditedMessage().getMessage();
+        }
+        if (inner != null && inner != message) {
+            learnBotThreadFromMessage(inner, chatJid);
+        }
+    }
+
+    private void replayPendingBotChunks(String promptMessageId) {
+        if (promptMessageId == null) return;
+        java.util.List<PendingBotChunk> pending =
+            pendingBotChunks.remove(promptMessageId);
+        if (pending == null || pending.isEmpty()) return;
+        LOG.info("Replaying {} buffered bot chunk(s) for prompt {}",
+            pending.size(), promptMessageId);
+        for (PendingBotChunk chunk : pending) {
+            handleBotChunk(chunk.stanza(), chunk.msmsg(), true);
+        }
+    }
+
     private void captureAppStateKeysFrom(MessageReceiver.Decoded decoded) {
         if (appStateKeyStorage == null || decoded.message() == null) return;
         if (!decoded.message().hasProtocolMessage()) return;
@@ -1781,13 +1864,34 @@ public final class JaWaClient implements AutoCloseable {
      */
     public CompletableFuture<String> sendBotPrompt(
             String botJid, String personaId, String text) {
-        Wa.Message prompt = BotMessages.directPrompt(text, personaId,
-            Bytes.random(32));
-        return sendDmMessage(botJid, prompt);
+        return sendBotPrompt(botJid, personaId, text, null);
+    }
+
+    public CompletableFuture<String> sendBotPrompt(
+            String botJid, String personaId, String text, String threadId) {
+        String resolvedBotJid = BotMessages.resolveBotJid(botJid, personaId);
+        String resolvedThreadId = threadId != null && !threadId.isBlank()
+            ? threadId
+            : botThreadIds.computeIfAbsent(resolvedBotJid,
+                key -> java.util.UUID.randomUUID().toString());
+        botThreadIds.put(resolvedBotJid, resolvedThreadId);
+        Wa.Message prompt = BotMessages.withBotThread(
+            BotMessages.directPrompt(text, personaId, Bytes.random(32)),
+            resolvedBotJid, resolvedThreadId);
+        return sendDmMessage(resolvedBotJid, prompt);
+    }
+
+    public String botThreadId(String botJid) {
+        return botThreadIds.get(BotMessages.bare(botJid));
     }
 
     /** Prompts Meta AI, discovering the bot JID/persona when possible. */
     public CompletableFuture<String> sendMetaAiPrompt(String text) {
+        return sendMetaAiPrompt(text, null);
+    }
+
+    public CompletableFuture<String> sendMetaAiPrompt(String text,
+                                                      String threadId) {
         return getBotList().handle((bots, error) -> {
             if (error == null && bots != null) {
                 for (BotListInfo bot : bots) {
@@ -1798,7 +1902,8 @@ public final class JaWaClient implements AutoCloseable {
             }
             return new BotListInfo(BotMessages.META_AI_PERSONA,
                 BotMessages.META_AI_JID);
-        }).thenCompose(bot -> sendBotPrompt(bot.botJid(), bot.personaId(), text));
+        }).thenCompose(bot -> sendBotPrompt(bot.botJid(), bot.personaId(),
+            text, threadId));
     }
 
     /**
@@ -2807,6 +2912,14 @@ public final class JaWaClient implements AutoCloseable {
                     allDeviceJids.add(d.asJid(wireBase.user(), wireBase.server()).asString());
                     encryptionDeviceJids.add(d.asJid(encBase.user(), encBase.server()).asString());
                 }
+            }
+            if (BotMessages.isBotJid(toUser)
+                    && allDeviceJids.stream().noneMatch(jid -> jid.startsWith(
+                        BotMessages.bare(toUser).split("@")[0] + "@"))
+                    && allDeviceJids.stream().noneMatch(jid -> jid.startsWith(
+                        BotMessages.bare(toUser).split("@")[0] + ":"))) {
+                allDeviceJids.add(BotMessages.bare(toUser));
+                encryptionDeviceJids.add(BotMessages.bare(toUser));
             }
 
             return fetchBundlesAndInstallSessions(encryptionDeviceJids).thenApply(addresses -> {
@@ -4490,7 +4603,7 @@ public final class JaWaClient implements AutoCloseable {
     private void handleInboundMessage(BinaryNode message) {
         BotMessages.MsmsgStanza msmsg = BotMessages.parseMsmsg(message);
         if (msmsg != null) {
-            handleBotChunk(message, msmsg);
+            handleBotChunk(message, msmsg, false);
             return;
         }
         Optional<RetryManager.UnavailableKind> unavailable =
@@ -4529,7 +4642,8 @@ public final class JaWaClient implements AutoCloseable {
 
     /** Decrypts a Meta AI {@code msmsg} streaming chunk and dispatches it. */
     private void handleBotChunk(BinaryNode stanza,
-                                BotMessages.MsmsgStanza msmsg) {
+                                BotMessages.MsmsgStanza msmsg,
+                                boolean replay) {
         sendAck(stanza);
         String chatJid = msmsg.chatJid();
         List<String> candidates = BotMessages.senderCandidates(
@@ -4545,9 +4659,19 @@ public final class JaWaClient implements AutoCloseable {
         byte[] secret = null;
         String secretSender = null;
         if (msmsg.targetMessageId() != null) {
+            java.util.List<String> chatCandidates = new ArrayList<>();
+            chatCandidates.add(chatJid);
+            for (String own : ownJids()) {
+                if (!chatCandidates.contains(own)) chatCandidates.add(own);
+            }
             for (String candidate : expanded) {
-                var record = messageSecrets.find(chatJid, candidate,
-                    msmsg.targetMessageId());
+                var record = java.util.Optional
+                    .<id.jawa.domain.model.MessageSecretRecord>empty();
+                for (String chatCandidate : chatCandidates) {
+                    record = messageSecrets.find(chatCandidate, candidate,
+                        msmsg.targetMessageId());
+                    if (record.isPresent() && record.get().hasSecret()) break;
+                }
                 if (record.isPresent() && record.get().hasSecret()) {
                     secret = record.get().secret();
                     secretSender = record.get().senderJid();
@@ -4556,6 +4680,20 @@ public final class JaWaClient implements AutoCloseable {
             }
         }
         if (secret == null) {
+            if (!replay && msmsg.targetMessageId() != null) {
+                java.util.List<PendingBotChunk> pending = pendingBotChunks
+                    .computeIfAbsent(msmsg.targetMessageId(),
+                        key -> java.util.Collections.synchronizedList(
+                            new ArrayList<>()));
+                synchronized (pending) {
+                    if (pending.size() < 64) {
+                        pending.add(new PendingBotChunk(stanza, msmsg));
+                    }
+                }
+                LOG.warn("Bot chunk {} for prompt {} buffered: message secret missing",
+                    msmsg.stanzaId(), msmsg.targetMessageId());
+                return;
+            }
             LOG.warn("Bot chunk {} for prompt {} dropped: message secret missing",
                 msmsg.stanzaId(), msmsg.targetMessageId());
             try {
@@ -4733,7 +4871,9 @@ public final class JaWaClient implements AutoCloseable {
         }
         if (isOwnSender(decoded.senderJid())) {
             captureAppStateKeysFrom(decoded);
+            learnBotThreadFrom(decoded);
         }
+        replayPendingBotChunks(decoded.msgId());
         if (ackAndReceipt) {
             sendAck(message);
             sendDeliveryReceipt(message);

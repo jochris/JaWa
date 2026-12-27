@@ -76,6 +76,32 @@ class AiBotRichTest {
     }
 
     @Test
+    void legacyBotJidResolvesToFbidAndThreadAttaches() {
+        assertThat(BotMessages.resolveBotJid(
+            BotMessages.LEGACY_META_AI_JID, "867051314767696$1516093456810924"))
+            .isEqualTo(BotMessages.META_AI_JID);
+        assertThat(BotMessages.resolveBotJid(
+            "13135550002@s.whatsapp.net", null))
+            .isEqualTo(BotMessages.META_AI_JID);
+        assertThat(BotMessages.resolveBotJid(
+            "999@s.whatsapp.net", "123456789$42"))
+            .isEqualTo("123456789@bot");
+        Wa.Message prompt = BotMessages.withBotThread(
+            BotMessages.directPrompt("halo", BotMessages.META_AI_PERSONA, secret(7)),
+            BotMessages.META_AI_JID, "thread-1");
+        assertThat(prompt.getMessageContextInfo().getThreadIdList()).hasSize(1);
+        assertThat(prompt.getMessageContextInfo().getThreadId(0).getThreadType())
+            .isEqualTo(Wa.ThreadID.ThreadType.AI_THREAD);
+        assertThat(prompt.getMessageContextInfo().getThreadId(0).getThreadKey().getId())
+            .isEqualTo("thread-1");
+        assertThat(prompt.getMessageContextInfo().getBotMetadata()
+            .getBotThreadInfo().getClientInfo().getType())
+            .isEqualTo(Wa.AIThreadInfo.AIThreadClientInfo.AIThreadType.DEFAULT);
+        assertThat(prompt.getMessageContextInfo().getBotMetadata()
+            .getCapabilityMetadata().getCapabilitiesList()).hasSizeGreaterThan(10);
+    }
+
+    @Test
     void inlinePromptSidecarHidesRawSecret() {
         byte[] secret = secret(9);
         BotMessages.InlinePrompt prompt = BotMessages.inlinePrompt(
@@ -202,5 +228,41 @@ class AiBotRichTest {
             rich, 1700000000000L);
         assertThat(RichMessage.parse(edit).text()).isEqualTo("versi baru");
         assertThat(MessageReceiver.extractText(edit)).isEqualTo("versi baru");
+    }
+
+    @Test
+    void deviceSentWrapperKeepsDestinationThreadAndSecret() {
+        Wa.Message prompt = BotMessages.withBotThread(
+            BotMessages.directPrompt("halo", BotMessages.META_AI_PERSONA,
+                secret(21)),
+            BotMessages.META_AI_JID, "hp-thread-1");
+        Wa.Message plainInner = Wa.Message.newBuilder()
+            .setExtendedTextMessage(Wa.Message.ExtendedTextMessage.newBuilder()
+                .setText("halo"))
+            .build();
+        Wa.Message dsm = Wa.Message.newBuilder()
+            .setDeviceSentMessage(Wa.Message.DeviceSentMessage.newBuilder()
+                .setDestinationJid(BotMessages.META_AI_JID)
+                .setMessage(plainInner))
+            .setMessageContextInfo(prompt.getMessageContextInfo())
+            .build();
+        MessageReceiver.Unwrapped unwrapped =
+            MessageReceiver.unwrapWithContext(dsm);
+        assertThat(unwrapped.destinationJid())
+            .isEqualTo(BotMessages.META_AI_JID);
+        assertThat(unwrapped.message().getExtendedTextMessage().getText())
+            .isEqualTo("halo");
+        assertThat(unwrapped.message().getMessageContextInfo()
+            .getMessageSecret().toByteArray()).isEqualTo(secret(21));
+        assertThat(unwrapped.message().getMessageContextInfo()
+            .getThreadId(0).getThreadKey().getId()).isEqualTo("hp-thread-1");
+        MessageReceiver.Decoded decoded = new MessageReceiver.Decoded(
+            "123@lid", null, "M1", "msg", unwrapped.message(), "halo", null,
+            1700000000L, null, null, 0,
+            id.jawa.feature.status.StatusMessages.StatusKind.NONE,
+            false, false, false, unwrapped.destinationJid());
+        assertThat(decoded.chatJid()).isEqualTo(BotMessages.META_AI_JID);
+        assertThat(id.jawa.feature.messaging.MessageSecretManager
+            .secretOfLayers(dsm)).isEqualTo(secret(21));
     }
 }

@@ -106,9 +106,7 @@ public final class MessageSecretManager {
     public boolean capture(String chatJid, String senderJid, String msgId,
                            Wa.Message message, long timestamp) {
         if (message == null || msgId == null) return false;
-        Wa.Message inner = unwrap(message);
-        byte[] secret = secretOf(message);
-        if (secret == null) secret = secretOf(inner);
+        byte[] secret = secretOfLayers(message);
         return captureWithSecret(chatJid, senderJid, msgId, message, secret,
             timestamp);
     }
@@ -432,9 +430,67 @@ public final class MessageSecretManager {
                     && current.getPollCreationMessageV4().hasMessage()) {
                 current = current.getPollCreationMessageV4().getMessage();
                 unwrapped = true;
+            } else if (current.hasBotInvokeMessage()
+                    && current.getBotInvokeMessage().hasMessage()) {
+                current = current.getBotInvokeMessage().getMessage();
+                unwrapped = true;
+            } else if (current.hasBotForwardedMessage()
+                    && current.getBotForwardedMessage().hasMessage()) {
+                current = current.getBotForwardedMessage().getMessage();
+                unwrapped = true;
             }
         }
         return current;
+    }
+
+    public static byte[] secretOfLayers(Wa.Message message) {
+        Wa.Message current = message;
+        while (current != null) {
+            byte[] secret = secretOf(current);
+            if (secret != null) return secret;
+            current = innerOf(current);
+        }
+        return null;
+    }
+
+    private static Wa.Message innerOf(Wa.Message message) {
+        if (message.hasEphemeralMessage()
+                && message.getEphemeralMessage().hasMessage()) {
+            return message.getEphemeralMessage().getMessage();
+        }
+        if (message.hasViewOnceMessage()
+                && message.getViewOnceMessage().hasMessage()) {
+            return message.getViewOnceMessage().getMessage();
+        }
+        if (message.hasViewOnceMessageV2()
+                && message.getViewOnceMessageV2().hasMessage()) {
+            return message.getViewOnceMessageV2().getMessage();
+        }
+        if (message.hasDocumentWithCaptionMessage()
+                && message.getDocumentWithCaptionMessage().hasMessage()) {
+            return message.getDocumentWithCaptionMessage().getMessage();
+        }
+        if (message.hasDeviceSentMessage()
+                && message.getDeviceSentMessage().hasMessage()) {
+            return message.getDeviceSentMessage().getMessage();
+        }
+        if (message.hasEditedMessage()
+                && message.getEditedMessage().hasMessage()) {
+            return message.getEditedMessage().getMessage();
+        }
+        if (message.hasPollCreationMessageV4()
+                && message.getPollCreationMessageV4().hasMessage()) {
+            return message.getPollCreationMessageV4().getMessage();
+        }
+        if (message.hasBotInvokeMessage()
+                && message.getBotInvokeMessage().hasMessage()) {
+            return message.getBotInvokeMessage().getMessage();
+        }
+        if (message.hasBotForwardedMessage()
+                && message.getBotForwardedMessage().hasMessage()) {
+            return message.getBotForwardedMessage().getMessage();
+        }
+        return null;
     }
 
     public static byte[] secretOf(Wa.Message message) {

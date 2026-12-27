@@ -37,6 +37,19 @@ public final class BotMessages {
         return jid != null && jid.endsWith("@bot");
     }
 
+    public static String resolveBotJid(String jid, String personaId) {
+        if (isBotJid(jid)) return bare(jid);
+        if (LEGACY_META_AI_JID.equals(bare(jid))) return META_AI_JID;
+        if (personaId != null) {
+            int split = personaId.indexOf('$');
+            String user = split > 0 ? personaId.substring(0, split) : personaId;
+            if (!user.isBlank() && user.chars().allMatch(Character::isDigit)) {
+                return user + "@bot";
+            }
+        }
+        return jid;
+    }
+
     /** Bare (non-device) form of a JID. */
     public static String bare(String jid) {
         if (jid == null) return null;
@@ -83,18 +96,51 @@ public final class BotMessages {
             metadata.setPersonaId(personaId);
         }
         if (!metadata.hasCapabilityMetadata()) {
-            metadata.setCapabilityMetadata(Wa.BotCapabilityMetadata.newBuilder()
-                .addCapabilities(Wa.BotCapabilityMetadata.BotCapabilityType
-                    .RICH_RESPONSE_HEADING)
-                .addCapabilities(Wa.BotCapabilityMetadata.BotCapabilityType
-                    .RICH_RESPONSE_TABLE)
-                .addCapabilities(Wa.BotCapabilityMetadata.BotCapabilityType
-                    .RICH_RESPONSE_CODE)
-                .addCapabilities(Wa.BotCapabilityMetadata.BotCapabilityType
-                    .RICH_RESPONSE_INLINE_IMAGE)
-                .addCapabilities(Wa.BotCapabilityMetadata.BotCapabilityType
-                    .RICH_RESPONSE_UNIFIED_RESPONSE));
+            Wa.BotCapabilityMetadata.Builder capabilities =
+                Wa.BotCapabilityMetadata.newBuilder();
+            for (Wa.BotCapabilityMetadata.BotCapabilityType capability : List.of(
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_HEADING,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_NESTED_LIST,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_TABLE,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_CODE,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_STRUCTURED_RESPONSE,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_SUB_HEADING,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_INLINE_IMAGE,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_LATEX,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_INLINE_REELS,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_LATEX_INLINE,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_UNIFIED_RESPONSE,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_SOURCES_IN_MESSAGE,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_UNIFIED_TEXT_COMPONENT,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_UNIFIED_SOURCES,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_UNIFIED_DOMAIN_CITATIONS,
+                    Wa.BotCapabilityMetadata.BotCapabilityType.RICH_RESPONSE_UR_INLINE_REELS_ENABLED)) {
+                capabilities.addCapabilities(capability);
+            }
+            metadata.setCapabilityMetadata(capabilities);
         }
+        context.setBotMetadata(metadata);
+        return message.toBuilder().setMessageContextInfo(context).build();
+    }
+
+    public static Wa.Message withBotThread(Wa.Message message, String botJid,
+                                           String threadId) {
+        Wa.MessageContextInfo.Builder context = message.hasMessageContextInfo()
+            ? message.getMessageContextInfo().toBuilder()
+            : Wa.MessageContextInfo.newBuilder();
+        context.clearThreadId();
+        context.addThreadId(Wa.ThreadID.newBuilder()
+            .setThreadType(Wa.ThreadID.ThreadType.AI_THREAD)
+            .setThreadKey(Wa.MessageKey.newBuilder()
+                .setRemoteJid(botJid)
+                .setFromMe(true)
+                .setId(threadId)));
+        Wa.BotMetadata.Builder metadata = context.hasBotMetadata()
+            ? context.getBotMetadata().toBuilder()
+            : Wa.BotMetadata.newBuilder();
+        metadata.setBotThreadInfo(Wa.AIThreadInfo.newBuilder()
+            .setClientInfo(Wa.AIThreadInfo.AIThreadClientInfo.newBuilder()
+                .setType(Wa.AIThreadInfo.AIThreadClientInfo.AIThreadType.DEFAULT)));
         context.setBotMetadata(metadata);
         return message.toBuilder().setMessageContextInfo(context).build();
     }

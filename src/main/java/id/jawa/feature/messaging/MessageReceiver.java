@@ -50,14 +50,14 @@ public final class MessageReceiver {
                           String unavailableRequestId, int retryCount,
                           StatusMessages.StatusKind statusKind,
                           boolean groupStatus, boolean statusMention,
-                          boolean statusSessionScope) {
+                          boolean statusSessionScope, String destinationJid) {
         public Decoded(String senderJid, String groupJid, String msgId, String encType,
                        Wa.Message message, String text, InteractiveResponse interactive,
                        long timestamp, DecryptedAddon addon,
                        String unavailableRequestId, int retryCount) {
             this(senderJid, groupJid, msgId, encType, message, text, interactive,
                 timestamp, addon, unavailableRequestId, retryCount,
-                StatusMessages.StatusKind.NONE, false, false, false);
+                StatusMessages.StatusKind.NONE, false, false, false, null);
         }
         public Decoded(String senderJid, String groupJid, String msgId, String encType,
                        Wa.Message message, String text, InteractiveResponse interactive,
@@ -88,13 +88,16 @@ public final class MessageReceiver {
             return new Decoded(senderJid, groupJid, msgId, encType, message,
                 addonText, interactive, timestamp, decryptedAddon,
                 unavailableRequestId, retryCount, statusKind, groupStatus,
-                statusMention, statusSessionScope);
+                statusMention, statusSessionScope, destinationJid);
         }
 
         /** Chat JID this message belongs to (group, Status, or DM sender). */
         public String chatJid() {
             if (statusKind == StatusMessages.StatusKind.PERSONAL) {
                 return StatusMessages.STATUS_BROADCAST_JID;
+            }
+            if (destinationJid != null && !destinationJid.isBlank()) {
+                return destinationJid;
             }
             return groupJid != null ? groupJid : senderJid;
         }
@@ -159,7 +162,7 @@ public final class MessageReceiver {
             return new Decoded(senderJidStr, groupJid, msgId, null, null, null, null,
                 timestamp, null, null, 0, statusKind,
                 statusKind == StatusMessages.StatusKind.GROUP, false,
-                statusSessionScope);
+                statusSessionScope, messageStanza.attr("recipient"));
         }
 
         String encType = enc.attr("type");
@@ -221,45 +224,14 @@ public final class MessageReceiver {
 
         boolean groupStatusPayload = StatusMessages.isGroupStatusPayload(message);
         boolean statusMentionPayload = StatusMessages.isStatusMention(message);
-        boolean unwrapped = true;
-        while (unwrapped) {
-            unwrapped = false;
-            if (message.hasEphemeralMessage() && message.getEphemeralMessage().hasMessage()) {
-                message = message.getEphemeralMessage().getMessage();
-                unwrapped = true;
-            } else if (message.hasViewOnceMessage() && message.getViewOnceMessage().hasMessage()) {
-                message = message.getViewOnceMessage().getMessage();
-                unwrapped = true;
-            } else if (message.hasViewOnceMessageV2() && message.getViewOnceMessageV2().hasMessage()) {
-                message = message.getViewOnceMessageV2().getMessage();
-                unwrapped = true;
-            } else if (message.hasDocumentWithCaptionMessage() && message.getDocumentWithCaptionMessage().hasMessage()) {
-                message = message.getDocumentWithCaptionMessage().getMessage();
-                unwrapped = true;
-            } else if (message.hasDeviceSentMessage() && message.getDeviceSentMessage().hasMessage()) {
-                message = message.getDeviceSentMessage().getMessage();
-                unwrapped = true;
-            } else if (message.hasBotInvokeMessage() && message.getBotInvokeMessage().hasMessage()) {
-                message = message.getBotInvokeMessage().getMessage();
-                unwrapped = true;
-            } else if (message.hasBotForwardedMessage() && message.getBotForwardedMessage().hasMessage()) {
-                message = message.getBotForwardedMessage().getMessage();
-                unwrapped = true;
-            } else if (StatusMessages.isGroupStatusPayload(message)
-                    || message.hasStatusMentionMessage()
-                    || message.hasGroupStatusMentionMessage()) {
-                Wa.Message inner = StatusMessages.unwrapStatusWrapper(message);
-                if (inner == message) {
-                    unwrapped = false;
-                } else {
-                    message = inner;
-                    unwrapped = true;
-                }
-            } else if (message.hasEditedMessage() && message.getEditedMessage().hasMessage()) {
-                // Keep the editedMessage wrapper: its inner protocol message
-                // carries the edit target. Only unwrap for text extraction
-                // would lose that, so stop here.
-                unwrapped = false;
+        Unwrapped unwrappedMessage = unwrapWithContext(message);
+        message = unwrappedMessage.message();
+        String destinationJid = unwrappedMessage.destinationJid();
+        if (destinationJid == null) {
+            String recipient = messageStanza.attr("recipient");
+            if (recipient != null && !recipient.isBlank()
+                    && !recipient.equals(senderJidStr)) {
+                destinationJid = recipient;
             }
         }
 
@@ -278,7 +250,120 @@ public final class MessageReceiver {
         return new Decoded(senderJidStr, groupJid, msgId, encType, message, text,
             interactive, timestamp, null, null, retryCount, effectiveKind,
             groupStatusPayload || effectiveKind == StatusMessages.StatusKind.GROUP,
-            statusMentionPayload, statusSessionScope);
+            statusMentionPayload, statusSessionScope, destinationJid);
+    }
+
+    public record Unwrapped(Wa.Message message, String destinationJid) {}
+
+    public static Unwrapped unwrapWithContext(Wa.Message rawMessage) {
+        Wa.Message message = rawMessage;
+        String destinationJid = null;
+        java.util.List<Wa.MessageContextInfo> wrapperContexts =
+            new java.util.ArrayList<>();
+        boolean unwrapped = true;
+        while (unwrapped && message != null) {
+            unwrapped = false;
+            Wa.Message inner = null;
+            if (message.hasEphemeralMessage()
+                    && message.getEphemeralMessage().hasMessage()) {
+                inner = message.getEphemeralMessage().getMessage();
+            } else if (message.hasViewOnceMessage()
+                    && message.getViewOnceMessage().hasMessage()) {
+                inner = message.getViewOnceMessage().getMessage();
+            } else if (message.hasViewOnceMessageV2()
+                    && message.getViewOnceMessageV2().hasMessage()) {
+                inner = message.getViewOnceMessageV2().getMessage();
+            } else if (message.hasDocumentWithCaptionMessage()
+                    && message.getDocumentWithCaptionMessage().hasMessage()) {
+                inner = message.getDocumentWithCaptionMessage().getMessage();
+            } else if (message.hasDeviceSentMessage()
+                    && message.getDeviceSentMessage().hasMessage()) {
+                destinationJid = message.getDeviceSentMessage()
+                    .getDestinationJid();
+                inner = message.getDeviceSentMessage().getMessage();
+            } else if (message.hasBotInvokeMessage()
+                    && message.getBotInvokeMessage().hasMessage()) {
+                inner = message.getBotInvokeMessage().getMessage();
+            } else if (message.hasBotForwardedMessage()
+                    && message.getBotForwardedMessage().hasMessage()) {
+                inner = message.getBotForwardedMessage().getMessage();
+            } else if (StatusMessages.isGroupStatusPayload(message)
+                    || message.hasStatusMentionMessage()
+                    || message.hasGroupStatusMentionMessage()) {
+                Wa.Message statusInner =
+                    StatusMessages.unwrapStatusWrapper(message);
+                if (statusInner != message) inner = statusInner;
+            }
+            if (inner != null) {
+                if (message.hasMessageContextInfo()) {
+                    wrapperContexts.add(message.getMessageContextInfo());
+                }
+                message = inner;
+                unwrapped = true;
+            }
+        }
+        return new Unwrapped(mergeWrapperContext(message, wrapperContexts),
+            destinationJid != null && destinationJid.isBlank()
+                ? null : destinationJid);
+    }
+
+    public static Wa.Message mergeWrapperContext(Wa.Message message,
+            java.util.List<Wa.MessageContextInfo> wrapperContexts) {
+        if (message == null || wrapperContexts == null
+                || wrapperContexts.isEmpty()) return message;
+        Wa.MessageContextInfo.Builder context = message.hasMessageContextInfo()
+            ? message.getMessageContextInfo().toBuilder()
+            : Wa.MessageContextInfo.newBuilder();
+        boolean changed = false;
+        for (Wa.MessageContextInfo wrapper : wrapperContexts) {
+            if (context.getMessageSecret().isEmpty()
+                    && !wrapper.getMessageSecret().isEmpty()) {
+                context.setMessageSecret(wrapper.getMessageSecret());
+                changed = true;
+            }
+            if (context.getBotMessageSecret().isEmpty()
+                    && !wrapper.getBotMessageSecret().isEmpty()) {
+                context.setBotMessageSecret(wrapper.getBotMessageSecret());
+                changed = true;
+            }
+            for (Wa.ThreadID thread : wrapper.getThreadIdList()) {
+                boolean present = context.getThreadIdList().stream()
+                    .anyMatch(existing -> existing.equals(thread));
+                if (!present) {
+                    context.addThreadId(thread);
+                    changed = true;
+                }
+            }
+            if (wrapper.hasBotMetadata()) {
+                if (!context.hasBotMetadata()) {
+                    context.setBotMetadata(wrapper.getBotMetadata());
+                    changed = true;
+                } else {
+                    Wa.BotMetadata.Builder metadata =
+                        context.getBotMetadata().toBuilder();
+                    boolean metadataChanged = false;
+                    if (!metadata.hasBotThreadInfo()
+                            && wrapper.getBotMetadata().hasBotThreadInfo()) {
+                        metadata.setBotThreadInfo(
+                            wrapper.getBotMetadata().getBotThreadInfo());
+                        metadataChanged = true;
+                    }
+                    if (!metadata.hasPersonaId()
+                            && wrapper.getBotMetadata().hasPersonaId()) {
+                        metadata.setPersonaId(
+                            wrapper.getBotMetadata().getPersonaId());
+                        metadataChanged = true;
+                    }
+                    if (metadataChanged) {
+                        context.setBotMetadata(metadata);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        return changed
+            ? message.toBuilder().setMessageContextInfo(context).build()
+            : message;
     }
 
     /** Extracts plain text from a message, unwrapping common containers. */
@@ -344,7 +429,8 @@ public final class MessageReceiver {
             null, message, extractText(message), parseInteractive(
                 MessageSecretManager.unwrap(message)), timestamp, null,
             unavailableRequestId, 0, kind, groupStatusPayload,
-            statusMentionPayload, false));
+            statusMentionPayload, false,
+            key.getFromMe() ? remote : null));
     }
 
     private static InteractiveResponse parseInteractive(Wa.Message message) {
