@@ -4,7 +4,11 @@ import id.jawa.domain.model.BusinessProfile;
 import id.jawa.domain.model.Catalog;
 import id.jawa.domain.model.CatalogCollection;
 import id.jawa.domain.model.CatalogProduct;
+import com.google.protobuf.ByteString;
 import id.jawa.feature.appstate.AppStateActions;
+import id.jawa.feature.appstate.AppStateProcessor;
+import id.jawa.feature.media.MediaUploader;
+import id.jawa.proto.Wa;
 import id.jawa.protocol.codec.BinaryNode;
 import org.junit.jupiter.api.Test;
 
@@ -201,5 +205,71 @@ class BusinessTest {
             LocalDateTime.of(2026, 12, 21, 10, 0), 60_000)).isNull();
         assertThat(only.onIncoming("6282@s.whatsapp.net", false, t0,
             LocalDateTime.of(2026, 12, 21, 10, 0), 60_000)).isEqualTo("Hai");
+    }
+
+    @Test
+    void coverPhotoStanzasAndUploadReceiptParsing() throws Exception {
+        var upload = MediaUploader.parseBizCoverUpload(
+            "{\"fbid\":123456789,\"meta_hmac\":\"hmac-1\",\"ts\":1700000000}");
+        assertThat(upload.id()).isEqualTo("123456789");
+        assertThat(upload.token()).isEqualTo("hmac-1");
+        assertThat(upload.timestamp()).isEqualTo("1700000000");
+
+        BinaryNode iq = BusinessStanzas.coverPhotoIq("iq-cover", upload);
+        BinaryNode cover = iq.child("business_profile").child("cover_photo");
+        assertThat(iq.attr("xmlns")).isEqualTo("w:biz");
+        assertThat(cover.attr("op")).isEqualTo("update");
+        assertThat(cover.attr("id")).isEqualTo("123456789");
+        assertThat(cover.attr("token")).isEqualTo("hmac-1");
+        assertThat(cover.attr("ts")).isEqualTo("1700000000");
+
+        BinaryNode remove = BusinessStanzas.removeCoverPhotoIq("iq-rm", "123456789");
+        BinaryNode removed = remove.child("business_profile").child("cover_photo");
+        assertThat(removed.attr("op")).isEqualTo("delete");
+        assertThat(removed.attr("id")).isEqualTo("123456789");
+        assertThat(removed.attr("token")).isNull();
+
+        BinaryNode profile = new BinaryNode("profile", Map.of("jid", "6281@s.whatsapp.net"),
+            List.of(new BinaryNode("cover_photo", Map.of("id", "cover-9"), null)));
+        assertThat(BusinessStanzas.coverPhotoId(profile)).isEqualTo("cover-9");
+        assertThatThrownBy(() -> MediaUploader.parseBizCoverUpload("{}"))
+            .isInstanceOf(java.io.IOException.class);
+    }
+
+    @Test
+    void agentDirectoryAppliesSyncedMutations() {
+        BusinessAgents directory = new BusinessAgents();
+        directory.applyAll(List.of(
+            mutation(AppStateActions.deviceAgent("agent-1", "CS Satu", 1, false)),
+            mutation(AppStateActions.deviceAgent("agent-2", "CS Dua", 2, true)),
+            mutation(AppStateActions.chatAssignment(
+                "6281@s.whatsapp.net", "agent-1")),
+            mutation(AppStateActions.chatAssignmentOpened(
+                "6281@s.whatsapp.net", "agent-1", true)),
+            mutation(AppStateActions.chatAssignment(
+                "6282@s.whatsapp.net", "agent-2"))));
+
+        assertThat(directory.agents()).extracting(BusinessAgents.Agent::id)
+            .containsExactly("agent-1", "agent-2");
+        assertThat(directory.agent("agent-2").deleted()).isTrue();
+        assertThat(directory.assignedAgent("6281@s.whatsapp.net").name())
+            .isEqualTo("CS Satu");
+        assertThat(directory.assignment("6281@s.whatsapp.net").opened()).isTrue();
+        assertThat(directory.assignedChats("agent-1"))
+            .containsExactly("6281@s.whatsapp.net");
+
+        directory.apply(mutation(AppStateActions.chatAssignment(
+            "6281@s.whatsapp.net", null)));
+        assertThat(directory.assignment("6281@s.whatsapp.net")).isNull();
+        assertThat(directory.assignedChats("agent-1")).isEmpty();
+    }
+
+    private static AppStateProcessor.Mutation mutation(
+            AppStateActions.Pending pending) {
+        return new AppStateProcessor.Mutation(pending.operation(),
+            Wa.SyncActionData.newBuilder()
+                .setIndex(ByteString.copyFrom(pending.indexBytes()))
+                .setValue(pending.value())
+                .build(), new byte[0], new byte[0]);
     }
 }

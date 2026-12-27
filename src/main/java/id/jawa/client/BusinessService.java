@@ -5,6 +5,7 @@ import id.jawa.domain.model.Catalog;
 import id.jawa.domain.model.CatalogCollection;
 import id.jawa.domain.model.CatalogProduct;
 import id.jawa.feature.business.AutomatedMessages;
+import id.jawa.feature.business.BusinessAgents;
 import id.jawa.feature.business.BusinessStanzas;
 import id.jawa.feature.payment.PaymentMessages;
 import id.jawa.protocol.codec.BinaryNode;
@@ -58,6 +59,44 @@ public final class BusinessService {
     /** Edits the own business profile (delta; null fields untouched). */
     public CompletableFuture<BinaryNode> updateProfile(BusinessStanzas.EditProfile edit) {
         return client.updateBusinessProfile(edit);
+    }
+
+
+    public CompletableFuture<String> updateCoverPhoto(byte[] imageBytes) {
+        return client.updateBusinessCoverPhoto(imageBytes);
+    }
+
+    public CompletableFuture<BinaryNode> setCoverPhoto(
+            BusinessStanzas.CoverPhotoUpload upload) {
+        return client.setBusinessCoverPhoto(upload);
+    }
+
+    public CompletableFuture<BinaryNode> removeCoverPhoto(String coverPhotoId) {
+        return client.removeBusinessCoverPhoto(coverPhotoId);
+    }
+
+    public CompletableFuture<BusinessAgents> syncAgents() {
+        return client.syncBusinessAgents();
+    }
+
+    public BusinessAgents agentsDirectory() {
+        return client.businessAgents();
+    }
+
+    public List<BusinessAgents.Agent> agents() {
+        return client.getBusinessAgents();
+    }
+
+    public List<BusinessAgents.Assignment> assignments() {
+        return client.getChatAssignments();
+    }
+
+    public BusinessAgents.Agent assignedAgent(String chatJid) {
+        return client.getAssignedAgent(chatJid);
+    }
+
+    public List<String> assignedChats(String agentId) {
+        return client.getAssignedChats(agentId);
     }
 
     /** Creates/edits a quick reply template. */

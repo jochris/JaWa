@@ -236,7 +236,7 @@ Use the interactive directory below to learn the basic workflow and quickly jump
 | 25 | **Contact QR & Business Short Links** | Generate contact QR links and resolve wa.me/message short links | [View Guide & Code](#qr-shortlinks) |
 | 26 | **Business Profiles & USync Info** | Query operating hours, address, email, categories, and multi-field USync | [View Guide & Code](#biz-usync) |
 | 27 | **Order Details (Business Commerce)** | Parse checkout order details, items, currency, and total amount | [View Guide & Code](#order-details) |
-| 36 | **Catalog & Business Tools** | Browse catalog/collections/products via MEX, edit business profile, quick replies, greeting/away automation, SMB chat assignment | [View Guide & Code](#catalog-business) |
+| 36 | **Catalog & Business Tools** | Browse catalog/collections/products via MEX, edit business profile and cover photo, quick replies, greeting/away automation, SMB agent and chat assignment sync | [View Guide & Code](#catalog-business) |
 | 37 | **Payments & Checkout** | Payment request/send/decline/cancel, split payment and updates, payment reminders, incoming PaymentInfo status, invoice, order card, review-and-pay and payment-info native flows, order status | [View Guide & Code](#payments-checkout) |
 | 38 | **Interactive Templates, Poll V6, Quiz, Image Polls & Events** | Hydrated templates, catalog native-flow buttons, extended/quiz/image polls, add-option, calendar events with encrypted RSVP | [View Guide & Code](#interactive-polls-events) |
 | 39 | **Albums, HD Media, Sticker Packs & Media Retry** | Album association, HD image/video dual upload, sticker pack/sound, expired-CDN re-upload retry, channel media metadata | [View Guide & Code](#advanced-media) |
@@ -1713,6 +1713,20 @@ Browse a WhatsApp Business catalog through the MEX queries WhatsApp Web uses
 by LID when a mapping is known). Prices are in thousandths of the currency
 unit, exactly as on the wire. Product create/update/delete has no WA Web
 equivalent and is not offered.
+
+The business cover photo uploads as plaintext to the `biz-cover-photo`
+media endpoint, then the returned `fbid`, `meta_hmac`, and `ts` receipt is
+quoted back in a `w:biz` profile delta. `updateCoverPhoto` performs both
+legs and returns the cover id for `removeCoverPhoto`; a pre-uploaded
+receipt can also be applied directly with `setCoverPhoto`. Business
+profile reads expose the current cover id as `coverPhotoId()` when the
+server returns one. SMB agents and chat assignments sync through the
+`regular` app-state collection: `syncAgents()` refreshes the local
+directory, and `agents()`, `assignments()`, `assignedAgent(chatJid)`, and
+`assignedChats(agentId)` read the synced set, including soft-deleted
+agents and opened status. Reads reflect what has synced to this
+companion, so a chat can briefly show no agent while its agent record is
+still arriving.
 
 ```java
 import id.jawa.domain.model.Catalog;

@@ -25,8 +25,19 @@ public record BusinessProfile(
     List<Category> categories,
     String businessHoursTimeZone,
     List<BusinessHourConfig> businessHours,
-    Map<String, String> profileOptions
+    Map<String, String> profileOptions,
+    String coverPhotoId
 ) {
+    public BusinessProfile(String jid, String address, String email,
+                           String description, List<String> websites,
+                           List<Category> categories,
+                           String businessHoursTimeZone,
+                           List<BusinessHourConfig> businessHours,
+                           Map<String, String> profileOptions) {
+        this(jid, address, email, description, websites, categories,
+            businessHoursTimeZone, businessHours, profileOptions, null);
+    }
+
     /**
      * Industry category entry.
      *

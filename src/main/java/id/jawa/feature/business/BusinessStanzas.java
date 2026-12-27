@@ -131,6 +131,77 @@ public final class BusinessStanzas {
         return new BinaryNode("iq", attrs, List.of(profile));
     }
 
+
+    public record CoverPhotoUpload(String id, String token, String timestamp) {
+        public CoverPhotoUpload {
+            if (id == null || id.isBlank()) {
+                throw new IllegalArgumentException("cover photo id is required");
+            }
+            if (token == null || token.isBlank()) {
+                throw new IllegalArgumentException("cover photo token is required");
+            }
+            if (timestamp == null || timestamp.isBlank()) {
+                throw new IllegalArgumentException("cover photo timestamp is required");
+            }
+        }
+    }
+
+    public static BinaryNode coverPhotoIq(String iqId, CoverPhotoUpload upload) {
+        if (upload == null) {
+            throw new IllegalArgumentException("cover photo upload is required");
+        }
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put("id", upload.id());
+        attrs.put("op", "update");
+        attrs.put("token", upload.token());
+        attrs.put("ts", upload.timestamp());
+        return coverPhotoIq(iqId, attrs);
+    }
+
+    public static BinaryNode removeCoverPhotoIq(String iqId, String coverPhotoId) {
+        if (coverPhotoId == null || coverPhotoId.isBlank()) {
+            throw new IllegalArgumentException("cover photo id is required");
+        }
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put("op", "delete");
+        attrs.put("id", coverPhotoId);
+        return coverPhotoIq(iqId, attrs);
+    }
+
+    private static BinaryNode coverPhotoIq(String iqId, Map<String, String> coverAttrs) {
+        BinaryNode cover = new BinaryNode("cover_photo", coverAttrs, null);
+        BinaryNode profile = new BinaryNode("business_profile",
+            Map.of("v", "3", "mutation_type", "delta"), List.of(cover));
+        Map<String, String> attrs = new LinkedHashMap<>();
+        attrs.put("to", Jid.SERVER_WHATSAPP);
+        attrs.put("type", "set");
+        attrs.put("xmlns", "w:biz");
+        if (iqId != null && !iqId.isBlank()) attrs.put("id", iqId);
+        return new BinaryNode("iq", attrs, List.of(profile));
+    }
+
+    public static String coverPhotoId(BinaryNode profile) {
+        if (profile == null) return null;
+        BinaryNode cover = profile.child("cover_photo");
+        if (cover != null) {
+            if (cover.attr("id") != null && !cover.attr("id").isBlank()) {
+                return cover.attr("id");
+            }
+            if (cover.textContent() != null && !cover.textContent().isBlank()) {
+                return cover.textContent();
+            }
+        }
+        BinaryNode options = profile.child("profile_options");
+        if (options != null) {
+            BinaryNode option = options.child("cover_photo");
+            if (option != null && option.textContent() != null
+                    && !option.textContent().isBlank()) {
+                return option.textContent();
+            }
+        }
+        return null;
+    }
+
     static BinaryNode businessHoursNode(String timezone,
                                         List<BusinessProfile.BusinessHourConfig> hours) {
         List<BinaryNode> configs = new ArrayList<>();

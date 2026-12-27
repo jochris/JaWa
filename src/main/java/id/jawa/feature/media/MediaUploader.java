@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
+import id.jawa.feature.business.BusinessStanzas;
 
 /**
  * Handles uploading encrypted media payloads to WhatsApp MMS CDN servers.
@@ -189,6 +190,88 @@ public final class MediaUploader {
         LOG.info("Uploaded {} bytes: url=[host]{}", enc.uploadBytes().length,
             directPath != null ? directPath : "");
         return new Result(url, directPath, handle);
+    }
+
+
+    public static BusinessStanzas.CoverPhotoUpload uploadBizCoverPhoto(
+            MediaConn mediaConn, byte[] imageBytes)
+            throws IOException, InterruptedException {
+        if (mediaConn == null || mediaConn.hosts().isEmpty()) {
+            throw new IllegalStateException("mediaConn has no hosts");
+        }
+        if (imageBytes == null || imageBytes.length == 0) {
+            throw new IllegalArgumentException("cover photo image is required");
+        }
+        byte[] fileSha256 = id.jawa.protocol.crypto.Sha256.hash(imageBytes);
+        String token = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(fileSha256);
+        String tokenForPath = URLEncoder.encode(token, StandardCharsets.UTF_8);
+        String authForQuery = URLEncoder.encode(mediaConn.auth(), StandardCharsets.UTF_8);
+        String mediaId = String.valueOf(java.util.concurrent.ThreadLocalRandom
+            .current().nextLong(1L, 281_474_976_710_656L));
+        HttpResponse<String> resp = null;
+        IOException lastError = null;
+        for (String host : mediaConn.hosts()) {
+            URI uri = URI.create("https://" + host + "/pps/biz-cover-photo/"
+                + tokenForPath + "?auth=" + authForQuery + "&token=" + tokenForPath
+                + "&media_id=" + mediaId);
+            HttpRequest req = HttpRequest.newBuilder(uri)
+                .header("Origin", "https://web.whatsapp.com")
+                .header("Referer", "https://web.whatsapp.com/")
+                .header("Content-Type", "application/octet-stream")
+                .timeout(Duration.ofMinutes(2))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(imageBytes))
+                .build();
+            try {
+                resp = HTTP.send(req,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (resp.statusCode() >= 200 && resp.statusCode() < 300) break;
+                lastError = new IOException("business cover photo upload failed: HTTP "
+                    + resp.statusCode() + ": " + resp.body());
+                resp = null;
+            } catch (IOException e) {
+                lastError = e;
+                LOG.debug("Business cover upload host {} failed: {}", host, e.toString());
+            }
+        }
+        if (resp == null) {
+            throw lastError != null ? lastError
+                : new IOException("business cover photo upload failed on all hosts");
+        }
+        return parseBizCoverUpload(resp.body());
+    }
+
+    public static BusinessStanzas.CoverPhotoUpload parseBizCoverUpload(String body)
+            throws IOException {
+        String id = extractJsonValue(body, "fbid");
+        String token = extractJsonValue(body, "meta_hmac");
+        String timestamp = extractJsonValue(body, "ts");
+        if (id == null || id.isBlank() || token == null || token.isBlank()
+                || timestamp == null || timestamp.isBlank()) {
+            throw new IOException(
+                "business cover photo upload response missing fbid/meta_hmac/ts: " + body);
+        }
+        return new BusinessStanzas.CoverPhotoUpload(id, token, timestamp);
+    }
+
+    private static String extractJsonValue(String json, String key) {
+        if (json == null) return null;
+        String needle = "\"" + key + "\"";
+        int k = json.indexOf(needle);
+        if (k < 0) return null;
+        int colon = json.indexOf(':', k + needle.length());
+        if (colon < 0) return null;
+        int start = colon + 1;
+        while (start < json.length() && Character.isWhitespace(json.charAt(start))) start++;
+        if (start < json.length() && json.charAt(start) == '"') {
+            return extractJsonString(json, key);
+        }
+        int end = start;
+        while (end < json.length()
+                && "-+0123456789.eE".indexOf(json.charAt(end)) >= 0) {
+            end++;
+        }
+        return end > start ? json.substring(start, end) : null;
     }
 
     private static String extractJsonString(String json, String key) {

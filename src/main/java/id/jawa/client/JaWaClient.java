@@ -60,6 +60,7 @@ import id.jawa.feature.bot.BotMessages;
 import id.jawa.feature.call.CallMedia;
 import id.jawa.feature.call.CallSignaling;
 import id.jawa.feature.business.AutomatedMessages;
+import id.jawa.feature.business.BusinessAgents;
 import id.jawa.feature.business.BusinessStanzas;
 import id.jawa.feature.interactive.InteractiveMessages;
 import id.jawa.feature.business.CatalogMex;
@@ -488,6 +489,7 @@ public final class JaWaClient implements AutoCloseable {
     private final java.util.Set<String> callRelayLatencySent =
         ConcurrentHashMap.newKeySet();
     private final AutomatedMessages automatedMessages = new AutomatedMessages();
+    private final BusinessAgents businessAgents = new BusinessAgents();
 
     private final ConcurrentHashMap<String, GroupListQuery.GroupInfo>
         groupCache = new ConcurrentHashMap<>();
@@ -1538,6 +1540,7 @@ public final class JaWaClient implements AutoCloseable {
                 new IllegalStateException("signalDir not set: app-state sync requires persistent storage"));
         }
         return appStateManager.sync(name).thenApply(all -> {
+            if (name == PatchName.REGULAR) businessAgents.applyAll(all);
             LOG.info("App-state sync {}: {} mutation(s) decoded and MAC-validated",
                 name.wire, all.size());
             if (!all.isEmpty()) {
@@ -6612,7 +6615,8 @@ public final class JaWaClient implements AutoCloseable {
                 categories,
                 timezone,
                 hours,
-                options
+                options,
+                BusinessStanzas.coverPhotoId(prof)
             );
         });
     }
@@ -6675,6 +6679,67 @@ public final class JaWaClient implements AutoCloseable {
             CatalogMex.singleCollectionVars(owner, collectionId,
                 limit <= 0 ? 51 : limit, cursor))
             .thenApply(CatalogMex::parseSingleCollection);
+    }
+
+
+    public BusinessAgents businessAgents() {
+        return businessAgents;
+    }
+
+    public CompletableFuture<BusinessAgents> syncBusinessAgents() {
+        return requestAppStateSync(PatchName.REGULAR, 0L)
+            .thenApply(ignored -> businessAgents);
+    }
+
+    public java.util.List<BusinessAgents.Agent> getBusinessAgents() {
+        return businessAgents.agents();
+    }
+
+    public java.util.List<BusinessAgents.Assignment> getChatAssignments() {
+        return businessAgents.assignments();
+    }
+
+    public BusinessAgents.Agent getAssignedAgent(String chatJid) {
+        return businessAgents.assignedAgent(chatJid);
+    }
+
+    public java.util.List<String> getAssignedChats(String agentId) {
+        return businessAgents.assignedChats(agentId);
+    }
+
+    public CompletableFuture<String> updateBusinessCoverPhoto(byte[] imageBytes) {
+        return refreshMediaConn().thenCompose(conn ->
+            CompletableFuture.supplyAsync(() -> {
+                try {
+                    return MediaUploader.uploadBizCoverPhoto(conn, imageBytes);
+                } catch (Exception e) {
+                    throw new java.util.concurrent.CompletionException(e);
+                }
+            })).thenCompose(upload -> setBusinessCoverPhoto(upload)
+                .thenApply(ignored -> upload.id()));
+    }
+
+    public CompletableFuture<BinaryNode> setBusinessCoverPhoto(
+            BusinessStanzas.CoverPhotoUpload upload) {
+        return sendIqAsync(BusinessStanzas.coverPhotoIq(newIqId(), upload))
+            .thenApply(resp -> {
+                if ("error".equals(resp.attr("type"))) {
+                    throw new IllegalStateException(
+                        "business cover photo update rejected: " + resp);
+                }
+                return resp;
+            });
+    }
+
+    public CompletableFuture<BinaryNode> removeBusinessCoverPhoto(String coverPhotoId) {
+        return sendIqAsync(BusinessStanzas.removeCoverPhotoIq(newIqId(), coverPhotoId))
+            .thenApply(resp -> {
+                if ("error".equals(resp.attr("type"))) {
+                    throw new IllegalStateException(
+                        "business cover photo removal rejected: " + resp);
+                }
+                return resp;
+            });
     }
 
     /** Edits the own business profile with a delta {@code w:biz} IQ. */
