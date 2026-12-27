@@ -1,11 +1,11 @@
-# JaWa: Lightweight Java WhatsApp Library
+# JaWa: Java WhatsApp Library
 
 [![build](https://github.com/jochris/JaWa/actions/workflows/build.yml/badge.svg)](https://github.com/jochris/JaWa/actions/workflows/build.yml)
 [![license](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 [![java](https://img.shields.io/badge/java-compatible-orange)](https://openjdk.org/)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.jochris/JaWa)](https://central.sonatype.com/artifact/io.github.jochris/JaWa)
 
-> Lightweight **Java** library for WhatsApp Web Multi-Device protocol.
+> **Java** library for WhatsApp Web Multi-Device protocol.
 > Connects backend services, bots, and applications to WhatsApp Web features (Signal E2EE encryption, binary node codecs, QR & Phone pairing, CTA buttons, carousels, lists, and group management).
 
 ---
