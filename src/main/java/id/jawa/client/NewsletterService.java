@@ -33,7 +33,7 @@ public final class NewsletterService {
      * @return CompletableFuture resolving to the sent message ID
      */
     public CompletableFuture<String> sendText(String newsletterJid, String text) {
-        return client.sendNewsletterText(newsletterJid, text);
+        return client.newsletterOps.sendNewsletterText(newsletterJid, text);
     }
 
     /**
@@ -44,7 +44,7 @@ public final class NewsletterService {
      * @return CompletableFuture resolving to the sent message ID
      */
     public CompletableFuture<String> sendMessage(String newsletterJid, Wa.Message msg) {
-        return client.sendNewsletterMessage(newsletterJid, msg);
+        return client.newsletterOps.sendNewsletterMessage(newsletterJid, msg);
     }
 
     /**
@@ -56,7 +56,7 @@ public final class NewsletterService {
      * @return CompletableFuture resolving to reaction message ID
      */
     public CompletableFuture<String> sendReaction(String newsletterJid, String serverId, String reactionCode) {
-        return client.sendNewsletterReaction(newsletterJid, serverId, reactionCode);
+        return client.newsletterOps.sendNewsletterReaction(newsletterJid, serverId, reactionCode);
     }
 
     /**
@@ -67,7 +67,7 @@ public final class NewsletterService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> fetchMessages(String newsletterJid, int count) {
-        return client.fetchNewsletterMessages(newsletterJid, count);
+        return client.newsletterOps.fetchNewsletterMessages(newsletterJid, count);
     }
 
     /**
@@ -77,7 +77,7 @@ public final class NewsletterService {
      * @return CompletableFuture resolving to expiration timestamp
      */
     public CompletableFuture<Long> subscribeLiveUpdates(String newsletterJid) {
-        return client.subscribeNewsletterLiveUpdates(newsletterJid);
+        return client.newsletterOps.subscribeNewsletterLiveUpdates(newsletterJid);
     }
 
     /**
@@ -88,7 +88,7 @@ public final class NewsletterService {
      * @return CompletableFuture completing when receipts are sent
      */
     public CompletableFuture<Void> markViewed(String newsletterJid, List<Long> serverIds) {
-        return client.markNewsletterViewed(newsletterJid, serverIds);
+        return client.newsletterOps.markNewsletterViewed(newsletterJid, serverIds);
     }
 
     /**
@@ -100,7 +100,7 @@ public final class NewsletterService {
      * @return CompletableFuture resolving to list of NewsletterMessage
      */
     public CompletableFuture<List<NewsletterMessage>> getMessages(String newsletterJid, int count, Long beforeServerId) {
-        return client.getNewsletterMessages(newsletterJid, count, beforeServerId);
+        return client.newsletterOps.getNewsletterMessages(newsletterJid, count, beforeServerId);
     }
 
     /**
@@ -111,7 +111,7 @@ public final class NewsletterService {
      * @return CompletableFuture resolving to list of NewsletterMessage
      */
     public CompletableFuture<List<NewsletterMessage>> getMessages(String newsletterJid, int count) {
-        return client.getNewsletterMessages(newsletterJid, count, null);
+        return client.newsletterOps.getNewsletterMessages(newsletterJid, count, null);
     }
 
     /**
@@ -121,7 +121,7 @@ public final class NewsletterService {
      * @return CompletableFuture completing when follow request succeeds
      */
     public CompletableFuture<Void> follow(String newsletterJid) {
-        return client.followNewsletter(newsletterJid);
+        return client.newsletterOps.followNewsletter(newsletterJid);
     }
 
     /**
@@ -131,7 +131,7 @@ public final class NewsletterService {
      * @return CompletableFuture completing when unfollow request succeeds
      */
     public CompletableFuture<Void> unfollow(String newsletterJid) {
-        return client.unfollowNewsletter(newsletterJid);
+        return client.newsletterOps.unfollowNewsletter(newsletterJid);
     }
 
     /**
@@ -142,7 +142,7 @@ public final class NewsletterService {
      * @return CompletableFuture completing when updated
      */
     public CompletableFuture<Void> toggleMute(String newsletterJid, boolean mute) {
-        return client.toggleMuteNewsletter(newsletterJid, mute);
+        return client.newsletterOps.toggleMuteNewsletter(newsletterJid, mute);
     }
 
     /**
@@ -152,7 +152,7 @@ public final class NewsletterService {
      * @return CompletableFuture resolving to NewsletterMetadata
      */
     public CompletableFuture<NewsletterMetadata> getInfo(String newsletterJid) {
-        return client.getNewsletterInfo(newsletterJid);
+        return client.newsletterOps.getNewsletterInfo(newsletterJid);
     }
 
     /**
@@ -162,7 +162,7 @@ public final class NewsletterService {
      * @return CompletableFuture resolving to NewsletterMetadata
      */
     public CompletableFuture<NewsletterMetadata> getInfoWithInvite(String inviteCodeOrUrl) {
-        return client.getNewsletterInfoWithInvite(inviteCodeOrUrl);
+        return client.newsletterOps.getNewsletterInfoWithInvite(inviteCodeOrUrl);
     }
 
     /**
@@ -173,7 +173,7 @@ public final class NewsletterService {
      * @return CompletableFuture resolving to JSON result payload string
      */
     public CompletableFuture<String> sendMexQuery(String queryId, String jsonVariables) {
-        return client.sendMexQuery(queryId, jsonVariables);
+        return client.connectionOps.sendMexQuery(queryId, jsonVariables);
     }
 
     /**
@@ -184,7 +184,7 @@ public final class NewsletterService {
      * @return CompletableFuture completing when acknowledged
      */
     public CompletableFuture<Void> acceptTOSNotice(String noticeId, String stage) {
-        return client.acceptTOSNotice(noticeId, stage);
+        return client.newsletterOps.acceptTOSNotice(noticeId, stage);
     }
 
     /**
@@ -193,16 +193,16 @@ public final class NewsletterService {
      * @return CompletableFuture completing when acknowledged
      */
     public CompletableFuture<Void> acceptNewsletterTOSNotice() {
-        return client.acceptTOSNotice("20601218", "5");
+        return client.newsletterOps.acceptTOSNotice("20601218", "5");
     }
 
     /** Creates a channel owned by the current account (TOS auto-accepted). */
     public CompletableFuture<NewsletterMetadata> create(String name, String description, byte[] pictureJpeg) {
-        return client.createNewsletter(name, description, pictureJpeg);
+        return client.newsletterOps.createNewsletter(name, description, pictureJpeg);
     }
 
     public CompletableFuture<NewsletterMetadata> create(String name, String description) {
-        return client.createNewsletter(name, description);
+        return client.newsletterOps.createNewsletter(name, description);
     }
 
     /** Edits channel fields; null leaves a field untouched. */
@@ -214,49 +214,49 @@ public final class NewsletterService {
     }
 
     public CompletableFuture<Void> delete(String newsletterJid) {
-        return client.deleteNewsletter(newsletterJid);
+        return client.newsletterOps.deleteNewsletter(newsletterJid);
     }
 
     public CompletableFuture<NewsletterAdminInfo> adminInfo(String newsletterJid) {
-        return client.getNewsletterAdminInfo(newsletterJid);
+        return client.newsletterOps.getNewsletterAdminInfo(newsletterJid);
     }
 
     public CompletableFuture<Set<String>> adminCapabilities(String newsletterJid) {
-        return client.getNewsletterAdminCapabilities(newsletterJid);
+        return client.newsletterOps.getNewsletterAdminCapabilities(newsletterJid);
     }
 
     public CompletableFuture<List<NewsletterFollower>> followers(String newsletterJid, int count) {
-        return client.getNewsletterFollowers(newsletterJid, count);
+        return client.newsletterOps.getNewsletterFollowers(newsletterJid, count);
     }
 
     public CompletableFuture<List<String>> pendingAdminInvites(String newsletterJid) {
-        return client.getNewsletterPendingAdminInvites(newsletterJid);
+        return client.newsletterOps.getNewsletterPendingAdminInvites(newsletterJid);
     }
 
     public CompletableFuture<NewsletterAdminInvite> inviteAdmin(String newsletterJid, String userJid) {
-        return client.inviteNewsletterAdmin(newsletterJid, userJid);
+        return client.newsletterOps.inviteNewsletterAdmin(newsletterJid, userJid);
     }
 
     public CompletableFuture<Void> acceptAdminInvite(String newsletterJid) {
-        return client.acceptNewsletterAdminInvite(newsletterJid);
+        return client.newsletterOps.acceptNewsletterAdminInvite(newsletterJid);
     }
 
     public CompletableFuture<Void> revokeAdminInvite(String newsletterJid, String userJid) {
-        return client.revokeNewsletterAdminInvite(newsletterJid, userJid);
+        return client.newsletterOps.revokeNewsletterAdminInvite(newsletterJid, userJid);
     }
 
     public CompletableFuture<Void> demoteAdmin(String newsletterJid, String userJid) {
-        return client.demoteNewsletterAdmin(newsletterJid, userJid);
+        return client.newsletterOps.demoteNewsletterAdmin(newsletterJid, userJid);
     }
 
     public CompletableFuture<Void> changeOwner(String newsletterJid, String userJid) {
-        return client.changeNewsletterOwner(newsletterJid, userJid);
+        return client.newsletterOps.changeNewsletterOwner(newsletterJid, userJid);
     }
 
     /** Publishes a poll to the channel. */
     public CompletableFuture<String> sendPoll(String newsletterJid, String name,
             List<String> options, int selectableCount) {
-        return client.sendNewsletterPoll(newsletterJid, name, options, selectableCount);
+        return client.newsletterOps.sendNewsletterPoll(newsletterJid, name, options, selectableCount);
     }
 
     /** Votes on a channel poll by option names. */
@@ -267,12 +267,12 @@ public final class NewsletterService {
 
     public CompletableFuture<Map<String, List<NewsletterPollVoter>>> pollVoters(
             String newsletterJid, long serverId, String optionName, int limit) {
-        return client.getNewsletterPollVoters(newsletterJid, serverId, optionName, limit);
+        return client.newsletterOps.getNewsletterPollVoters(newsletterJid, serverId, optionName, limit);
     }
 
     public CompletableFuture<Map<String, List<String>>> reactionSenders(
             String newsletterJid, long serverId) {
-        return client.getNewsletterReactionSenders(newsletterJid, serverId);
+        return client.newsletterOps.getNewsletterReactionSenders(newsletterJid, serverId);
     }
 
     /**
@@ -281,12 +281,12 @@ public final class NewsletterService {
      */
     public CompletableFuture<String> sendMedia(String newsletterJid, byte[] bytes,
             String mediaKind, String mimetype, String caption) {
-        return client.sendNewsletterMedia(newsletterJid, bytes, mediaKind, mimetype, caption);
+        return client.newsletterOps.sendNewsletterMedia(newsletterJid, bytes, mediaKind, mimetype, caption);
     }
 
     public CompletableFuture<String> editMessage(String newsletterJid, String originalMsgId,
             Wa.Message msg) {
-        return client.editNewsletterMessage(newsletterJid, originalMsgId, msg);
+        return client.newsletterOps.editNewsletterMessage(newsletterJid, originalMsgId, msg);
     }
 
     public CompletableFuture<String> revokeMessage(String newsletterJid, String originalMsgId) {

@@ -35,51 +35,51 @@ public final class ProfileService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> updateStatus(String statusText) {
-        return client.updateProfileStatus(statusText);
+        return client.profileOps.updateProfileStatus(statusText);
     }
 
     public CompletableFuture<Usernames.Info> getUsername() {
-        return client.getUsername();
+        return client.identityOps.getUsername();
     }
 
     public CompletableFuture<Usernames.Availability> checkUsernameAvailability(
             String username) {
-        return client.checkUsernameAvailability(username);
+        return client.identityOps.checkUsernameAvailability(username);
     }
 
     public CompletableFuture<Void> setUsername(String username) {
-        return client.setUsername(username);
+        return client.identityOps.setUsername(username);
     }
 
     public CompletableFuture<Void> removeUsername() {
-        return client.removeUsername();
+        return client.identityOps.removeUsername();
     }
 
     public CompletableFuture<Void> setUsernameKey(String key) {
-        return client.setUsernameKey(key);
+        return client.identityOps.setUsernameKey(key);
     }
 
     public CompletableFuture<Void> removeUsernameKey() {
-        return client.removeUsernameKey();
+        return client.identityOps.removeUsernameKey();
     }
 
     public CompletableFuture<Map<String, String>> fetchUsernames(
             Collection<String> jids) {
-        return client.fetchUsernames(jids);
+        return client.identityOps.fetchUsernames(jids);
     }
 
     public CompletableFuture<Usernames.Resolved> resolveUsername(
             String username) {
-        return client.resolveUsername(username);
+        return client.identityOps.resolveUsername(username);
     }
 
     public CompletableFuture<Usernames.Resolved> resolveUsername(
             String username, String key) {
-        return client.resolveUsername(username, key);
+        return client.identityOps.resolveUsername(username, key);
     }
 
     public Optional<String> knownUsername(String jid) {
-        return client.knownUsername(jid);
+        return client.identityOps.knownUsername(jid);
     }
 
     /**
@@ -89,7 +89,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to confirmed status string
      */
     public CompletableFuture<String> setStatusMessage(String statusText) {
-        return client.setStatusMessage(statusText);
+        return client.profileOps.setStatusMessage(statusText);
     }
 
     /**
@@ -99,7 +99,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to status text
      */
     public CompletableFuture<String> fetchStatus(String targetJid) {
-        return client.getStatus(targetJid);
+        return client.profileOps.getStatus(targetJid);
     }
 
     /**
@@ -109,7 +109,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to direct photo URL string, or null
      */
     public CompletableFuture<String> fetchProfilePictureUrl(String targetJid) {
-        return client.fetchProfilePictureUrl(targetJid);
+        return client.profileOps.fetchProfilePictureUrl(targetJid);
     }
 
     /**
@@ -120,7 +120,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to ProfilePictureInfo
      */
     public CompletableFuture<ProfilePictureInfo> getProfilePictureInfo(String targetJid, boolean preview) {
-        return client.getProfilePictureInfo(targetJid, preview);
+        return client.profileOps.getProfilePictureInfo(targetJid, preview);
     }
 
     /**
@@ -130,7 +130,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to ProfilePictureInfo
      */
     public CompletableFuture<ProfilePictureInfo> getProfilePictureInfo(String targetJid) {
-        return client.getProfilePictureInfo(targetJid, false);
+        return client.profileOps.getProfilePictureInfo(targetJid, false);
     }
 
     /**
@@ -140,7 +140,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to server response BinaryNode
      */
     public CompletableFuture<BinaryNode> updateProfilePicture(byte[] imageBytes) {
-        return client.updateProfilePicture(imageBytes);
+        return client.profileOps.updateProfilePicture(imageBytes);
     }
 
     /**
@@ -149,7 +149,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to server response BinaryNode
      */
     public CompletableFuture<BinaryNode> removeProfilePicture() {
-        return client.removeProfilePicture();
+        return client.profileOps.removeProfilePicture();
     }
 
     /**
@@ -160,7 +160,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to server response BinaryNode
      */
     public CompletableFuture<BinaryNode> updateBlockStatus(String targetJid, boolean block) {
-        return client.updateBlockStatus(targetJid, block);
+        return client.privacyOps.updateBlockStatus(targetJid, block);
     }
 
     /**
@@ -169,7 +169,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to list of JID strings
      */
     public CompletableFuture<List<String>> fetchBlockList() {
-        return client.fetchBlockList();
+        return client.privacyOps.fetchBlockList();
     }
 
     /**
@@ -178,7 +178,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to Blocklist
      */
     public CompletableFuture<Blocklist> getBlocklist() {
-        return client.getBlocklist();
+        return client.privacyOps.getBlocklist();
     }
 
     /**
@@ -188,7 +188,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to Blocklist
      */
     public CompletableFuture<Blocklist> getBlocklist(String dhash) {
-        return client.getBlocklist(dhash);
+        return client.privacyOps.getBlocklist(dhash);
     }
 
     /**
@@ -199,7 +199,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to updated Blocklist
      */
     public CompletableFuture<Blocklist> updateBlocklist(String jid, boolean block) {
-        return client.updateBlocklist(jid, block);
+        return client.privacyOps.updateBlocklist(jid, block);
     }
 
     /**
@@ -209,7 +209,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to updated Blocklist
      */
     public CompletableFuture<Blocklist> block(String jid) {
-        return client.updateBlocklist(jid, true);
+        return client.privacyOps.updateBlocklist(jid, true);
     }
 
     /**
@@ -219,7 +219,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to updated Blocklist
      */
     public CompletableFuture<Blocklist> unblock(String jid) {
-        return client.updateBlocklist(jid, false);
+        return client.privacyOps.updateBlocklist(jid, false);
     }
 
     /**
@@ -229,7 +229,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to QR link code string
      */
     public CompletableFuture<String> getContactQrLink(boolean revoke) {
-        return client.getContactQrLink(revoke);
+        return client.profileOps.getContactQrLink(revoke);
     }
 
     /**
@@ -238,7 +238,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to QR link code string
      */
     public CompletableFuture<String> getContactQrLink() {
-        return client.getContactQrLink(false);
+        return client.profileOps.getContactQrLink(false);
     }
 
     /**
@@ -248,7 +248,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to ContactQrTarget
      */
     public CompletableFuture<ContactQrTarget> resolveContactQrLink(String codeOrUrl) {
-        return client.resolveContactQrLink(codeOrUrl);
+        return client.profileOps.resolveContactQrLink(codeOrUrl);
     }
 
     /**
@@ -258,7 +258,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to BusinessProfile
      */
     public CompletableFuture<BusinessProfile> getBusinessProfile(String jid) {
-        return client.getBusinessProfile(jid);
+        return client.businessOps.getBusinessProfile(jid);
     }
 
     /**
@@ -268,7 +268,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to BusinessMessageLinkTarget
      */
     public CompletableFuture<BusinessMessageLinkTarget> resolveBusinessMessageLink(String codeOrUrl) {
-        return client.resolveBusinessMessageLink(codeOrUrl);
+        return client.businessOps.resolveBusinessMessageLink(codeOrUrl);
     }
 
     /**
@@ -278,7 +278,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to Map of JID to UserInfo
      */
     public CompletableFuture<Map<String, UserInfo>> getUserInfo(Collection<String> targetJids) {
-        return client.getUserInfo(targetJids);
+        return client.profileOps.getUserInfo(targetJids);
     }
 
     /**
@@ -288,7 +288,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to UserInfo
      */
     public CompletableFuture<UserInfo> getUserInfo(String targetJid) {
-        return client.getUserInfo(targetJid);
+        return client.profileOps.getUserInfo(targetJid);
     }
 
     /**
@@ -298,7 +298,7 @@ public final class ProfileService {
      * @return CompletableFuture completing when updated
      */
     public CompletableFuture<Void> updatePushName(String newPushName) {
-        return client.updatePushName(newPushName);
+        return client.profileOps.updatePushName(newPushName);
     }
 
     /**
@@ -309,7 +309,7 @@ public final class ProfileService {
      * @return CompletableFuture resolving to OrderDetails
      */
     public CompletableFuture<OrderDetails> getOrderDetails(String orderId, String tokenBase64) {
-        return client.getOrderDetails(orderId, tokenBase64);
+        return client.businessOps.getOrderDetails(orderId, tokenBase64);
     }
 
     /**
@@ -318,6 +318,6 @@ public final class ProfileService {
      * @return CompletableFuture resolving to list of BotListInfo
      */
     public CompletableFuture<List<BotListInfo>> getBotList() {
-        return client.getBotList();
+        return client.interactiveOps.getBotList();
     }
 }

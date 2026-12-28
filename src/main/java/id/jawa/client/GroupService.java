@@ -29,7 +29,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to the created group JID (e.g. 12345@g.us)
      */
     public CompletableFuture<String> createGroup(String subject, List<String> participants) {
-        return client.createGroup(subject, participants);
+        return client.groupOps.createGroup(subject, participants);
     }
 
     /**
@@ -39,7 +39,7 @@ public final class GroupService {
      * @return CompletableFuture completing when left
      */
     public CompletableFuture<Void> leaveGroup(String groupJid) {
-        return client.leaveGroup(groupJid);
+        return client.groupOps.leaveGroup(groupJid);
     }
 
     /**
@@ -53,7 +53,7 @@ public final class GroupService {
     public CompletableFuture<Void> updateGroupParticipants(String groupJid,
                                                            GroupAction.ParticipantChange action,
                                                            List<String> participantBareJids) {
-        return client.updateGroupParticipants(groupJid, action, participantBareJids);
+        return client.groupOps.updateGroupParticipants(groupJid, action, participantBareJids);
     }
 
     /**
@@ -64,7 +64,7 @@ public final class GroupService {
      * @return CompletableFuture completing when saved
      */
     public CompletableFuture<Void> setGroupSubject(String groupJid, String name) {
-        return client.setGroupSubject(groupJid, name);
+        return client.groupOps.setGroupSubject(groupJid, name);
     }
 
     /**
@@ -76,7 +76,7 @@ public final class GroupService {
      * @return CompletableFuture completing when saved
      */
     public CompletableFuture<Void> setGroupDescription(String groupJid, String body, String previousId) {
-        return client.setGroupDescription(groupJid, body, previousId);
+        return client.groupOps.setGroupDescription(groupJid, body, previousId);
     }
 
     /**
@@ -87,7 +87,7 @@ public final class GroupService {
      * @return CompletableFuture completing when saved
      */
     public CompletableFuture<Void> setGroupDescription(String groupJid, String body) {
-        return client.setGroupDescription(groupJid, body, null);
+        return client.groupOps.setGroupDescription(groupJid, body, null);
     }
 
     /**
@@ -96,7 +96,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to list of GroupInfo objects
      */
     public CompletableFuture<List<GroupListQuery.GroupInfo>> queryJoinedGroups() {
-        return client.queryJoinedGroups();
+        return client.groupOps.queryJoinedGroups();
     }
 
     /**
@@ -106,7 +106,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to list of GroupInfo objects
      */
     public CompletableFuture<List<GroupListQuery.GroupInfo>> queryJoinedGroups(boolean forceRefresh) {
-        return client.queryJoinedGroups(forceRefresh);
+        return client.groupOps.queryJoinedGroups(forceRefresh);
     }
 
     /**
@@ -116,7 +116,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to GroupInfo
      */
     public CompletableFuture<GroupListQuery.GroupInfo> queryGroupInfo(String groupJid) {
-        return client.queryGroupInfo(groupJid);
+        return client.groupOps.queryGroupInfo(groupJid);
     }
 
     /**
@@ -127,7 +127,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> updateGroupPicture(String groupJid, byte[] imageBytes) {
-        return client.updateGroupPicture(groupJid, imageBytes);
+        return client.groupOps.updateGroupPicture(groupJid, imageBytes);
     }
 
     /**
@@ -137,7 +137,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> removeGroupPicture(String groupJid) {
-        return client.removeGroupPicture(groupJid);
+        return client.groupOps.removeGroupPicture(groupJid);
     }
 
     /**
@@ -148,7 +148,7 @@ public final class GroupService {
      * @return CompletableFuture completing when updated
      */
     public CompletableFuture<Void> setDisappearingTimer(String groupJid, int timerSeconds) {
-        return client.setDisappearingTimer(groupJid, timerSeconds);
+        return client.profileOps.setDisappearingTimer(groupJid, timerSeconds);
     }
 
     /**
@@ -158,7 +158,7 @@ public final class GroupService {
      * @return Expiration seconds, or 0 if disabled
      */
     public int getDisappearingTimer(String groupJid) {
-        return client.getChatEphemeralTimer(groupJid);
+        return client.profileOps.getChatEphemeralTimer(groupJid);
     }
 
     /**
@@ -169,7 +169,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to invite code string
      */
     public CompletableFuture<String> getGroupInviteLink(String groupJid, boolean reset) {
-        return client.getGroupInviteLink(groupJid, reset);
+        return client.groupOps.getGroupInviteLink(groupJid, reset);
     }
 
     /**
@@ -179,7 +179,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to invite code string
      */
     public CompletableFuture<String> getGroupInviteLink(String groupJid) {
-        return client.getGroupInviteLink(groupJid);
+        return client.groupOps.getGroupInviteLink(groupJid);
     }
 
     /**
@@ -189,7 +189,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to new replacement invite code
      */
     public CompletableFuture<String> revokeGroupInviteLink(String groupJid) {
-        return client.revokeGroupInviteLink(groupJid);
+        return client.groupOps.revokeGroupInviteLink(groupJid);
     }
 
     /**
@@ -199,7 +199,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to server BinaryNode response
      */
     public CompletableFuture<BinaryNode> getGroupInfoFromLink(String code) {
-        return client.getGroupInfoFromLink(code);
+        return client.groupOps.getGroupInfoFromLink(code);
     }
 
     /**
@@ -209,7 +209,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to joined group JID
      */
     public CompletableFuture<String> joinGroupWithLink(String code) {
-        return client.joinGroupWithLink(code);
+        return client.groupOps.joinGroupWithLink(code);
     }
 
     /**
@@ -220,7 +220,7 @@ public final class GroupService {
      * @return CompletableFuture completing when updated
      */
     public CompletableFuture<Void> setGroupLocked(String groupJid, boolean locked) {
-        return client.setGroupLocked(groupJid, locked);
+        return client.groupOps.setGroupLocked(groupJid, locked);
     }
 
     /**
@@ -231,7 +231,7 @@ public final class GroupService {
      * @return CompletableFuture completing when updated
      */
     public CompletableFuture<Void> setGroupAnnounce(String groupJid, boolean announce) {
-        return client.setGroupAnnounce(groupJid, announce);
+        return client.groupOps.setGroupAnnounce(groupJid, announce);
     }
 
     /**
@@ -242,7 +242,7 @@ public final class GroupService {
      * @return CompletableFuture completing when updated
      */
     public CompletableFuture<Void> setGroupJoinApprovalMode(String groupJid, boolean approvalRequired) {
-        return client.setGroupJoinApprovalMode(groupJid, approvalRequired);
+        return client.groupOps.setGroupJoinApprovalMode(groupJid, approvalRequired);
     }
 
     /**
@@ -253,7 +253,7 @@ public final class GroupService {
      * @return CompletableFuture completing when updated
      */
     public CompletableFuture<Void> setGroupMemberAddMode(String groupJid, boolean adminOnly) {
-        return client.setGroupMemberAddMode(groupJid, adminOnly);
+        return client.groupOps.setGroupMemberAddMode(groupJid, adminOnly);
     }
 
     /**
@@ -263,7 +263,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to list of GroupJoinRequest
      */
     public CompletableFuture<List<GroupJoinRequest>> getGroupRequestParticipants(String groupJid) {
-        return client.getGroupRequestParticipants(groupJid);
+        return client.groupOps.getGroupRequestParticipants(groupJid);
     }
 
     /**
@@ -275,7 +275,7 @@ public final class GroupService {
      * @return CompletableFuture completing when processed
      */
     public CompletableFuture<Void> updateGroupRequestParticipants(String groupJid, List<String> userJids, boolean approve) {
-        return client.updateGroupRequestParticipants(groupJid, userJids, approve);
+        return client.groupOps.updateGroupRequestParticipants(groupJid, userJids, approve);
     }
 
     /**
@@ -287,7 +287,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to the community JID
      */
     public CompletableFuture<String> createCommunity(String subject, String description) {
-        return client.createCommunity(subject, description);
+        return client.groupOps.createCommunity(subject, description);
     }
 
     /**
@@ -299,7 +299,7 @@ public final class GroupService {
      */
     public CompletableFuture<String> createCommunity(
             String subject, CommunityStanzas.CreateOptions options) {
-        return client.createCommunity(subject, options);
+        return client.groupOps.createCommunity(subject, options);
     }
 
     /**
@@ -314,7 +314,7 @@ public final class GroupService {
     public CompletableFuture<String> createCommunityGroup(
             String subject, List<String> participants,
             String communityJid, boolean hidden) {
-        return client.createCommunityGroup(subject, participants, communityJid, hidden);
+        return client.groupOps.createCommunityGroup(subject, participants, communityJid, hidden);
     }
 
     /**
@@ -334,7 +334,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to list of CommunitySubGroup
      */
     public CompletableFuture<List<CommunitySubGroup>> getSubGroups(String communityJid) {
-        return client.getSubGroups(communityJid);
+        return client.groupOps.getSubGroups(communityJid);
     }
 
     /**
@@ -344,7 +344,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to list of participant JID strings
      */
     public CompletableFuture<List<String>> getLinkedGroupsParticipants(String communityJid) {
-        return client.getLinkedGroupsParticipants(communityJid);
+        return client.groupOps.getLinkedGroupsParticipants(communityJid);
     }
 
     /**
@@ -355,7 +355,7 @@ public final class GroupService {
      * @return CompletableFuture completing when linked
      */
     public CompletableFuture<Void> linkGroup(String communityJid, String childGroupJid) {
-        return client.linkGroup(communityJid, childGroupJid);
+        return client.groupOps.linkGroup(communityJid, childGroupJid);
     }
 
     /**
@@ -366,7 +366,7 @@ public final class GroupService {
      * @return CompletableFuture completing when unlinked
      */
     public CompletableFuture<Void> unlinkGroup(String communityJid, String childGroupJid) {
-        return client.unlinkGroup(communityJid, childGroupJid);
+        return client.groupOps.unlinkGroup(communityJid, childGroupJid);
     }
 
     /**
@@ -379,7 +379,7 @@ public final class GroupService {
      */
     public CompletableFuture<Void> linkGroup(
             String communityJid, String childGroupJid, boolean hidden) {
-        return client.linkGroup(communityJid, childGroupJid, hidden);
+        return client.groupOps.linkGroup(communityJid, childGroupJid, hidden);
     }
 
     /**
@@ -391,7 +391,7 @@ public final class GroupService {
      */
     public CompletableFuture<Void> setCommunityAllowNonAdminSubGroupCreation(
             String communityJid, boolean allow) {
-        return client.setCommunityAllowNonAdminSubGroupCreation(communityJid, allow);
+        return client.groupOps.setCommunityAllowNonAdminSubGroupCreation(communityJid, allow);
     }
 
     /**
@@ -403,7 +403,7 @@ public final class GroupService {
      */
     public CompletableFuture<Void> setCommunityJoinApprovalMode(
             String communityJid, boolean approvalRequired) {
-        return client.setCommunityJoinApprovalMode(communityJid, approvalRequired);
+        return client.groupOps.setCommunityJoinApprovalMode(communityJid, approvalRequired);
     }
 
     /**
@@ -415,7 +415,7 @@ public final class GroupService {
      */
     public CompletableFuture<Void> setCommunityMemberAddMode(
             String communityJid, boolean adminOnly) {
-        return client.setCommunityMemberAddMode(communityJid, adminOnly);
+        return client.groupOps.setCommunityMemberAddMode(communityJid, adminOnly);
     }
 
     /**
@@ -426,7 +426,7 @@ public final class GroupService {
      */
     public CompletableFuture<List<GroupJoinRequest>> getCommunityRequestParticipants(
             String communityJid) {
-        return client.getCommunityRequestParticipants(communityJid);
+        return client.groupOps.getCommunityRequestParticipants(communityJid);
     }
 
     /**
@@ -439,7 +439,7 @@ public final class GroupService {
      */
     public CompletableFuture<Void> updateCommunityRequestParticipants(
             String communityJid, List<String> userJids, boolean approve) {
-        return client.updateCommunityRequestParticipants(communityJid, userJids, approve);
+        return client.groupOps.updateCommunityRequestParticipants(communityJid, userJids, approve);
     }
 
     /**
@@ -452,7 +452,7 @@ public final class GroupService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> getGroupInfoFromInvite(String groupJid, String inviterJid, String code, long expiration) {
-        return client.getGroupInfoFromInvite(groupJid, inviterJid, code, expiration);
+        return client.groupOps.getGroupInfoFromInvite(groupJid, inviterJid, code, expiration);
     }
 
     /**
@@ -465,6 +465,6 @@ public final class GroupService {
      * @return CompletableFuture completing when joined
      */
     public CompletableFuture<Void> joinGroupWithInvite(String groupJid, String inviterJid, String code, long expiration) {
-        return client.joinGroupWithInvite(groupJid, inviterJid, code, expiration);
+        return client.groupOps.joinGroupWithInvite(groupJid, inviterJid, code, expiration);
     }
 }

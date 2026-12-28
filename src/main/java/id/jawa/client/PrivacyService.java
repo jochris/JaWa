@@ -24,7 +24,7 @@ public final class PrivacyService {
      * @return CompletableFuture resolving to current PrivacySettings
      */
     public CompletableFuture<PrivacySettings> getPrivacySettings() {
-        return client.getPrivacySettings();
+        return client.privacyOps.getPrivacySettings();
     }
 
     /**
@@ -35,7 +35,7 @@ public final class PrivacyService {
      * @return CompletableFuture completing when updated
      */
     public CompletableFuture<Void> setPrivacySetting(String category, String value) {
-        return client.setPrivacySetting(category, value);
+        return client.privacyOps.setPrivacySetting(category, value);
     }
 
     /**
@@ -45,7 +45,7 @@ public final class PrivacyService {
      * @return CompletableFuture completing when setting is saved
      */
     public CompletableFuture<Void> setDefaultDisappearingTimer(int seconds) {
-        return client.setDefaultDisappearingTimer(seconds);
+        return client.profileOps.setDefaultDisappearingTimer(seconds);
     }
 
     /**
@@ -54,7 +54,7 @@ public final class PrivacyService {
      * @return CompletableFuture resolving to a list of StatusPrivacy configurations
      */
     public CompletableFuture<List<StatusPrivacy>> getStatusPrivacy() {
-        return client.getStatusPrivacy();
+        return client.privacyOps.getStatusPrivacy();
     }
 
     /**
@@ -64,7 +64,7 @@ public final class PrivacyService {
      */
     public CompletableFuture<Void> setStatusPrivacy(
             String type, List<String> userJids) {
-        return client.setStatusPrivacy(type, userJids);
+        return client.privacyOps.setStatusPrivacy(type, userJids);
     }
 
     /**
@@ -73,7 +73,7 @@ public final class PrivacyService {
      * @return CompletableFuture resolving to current Blocklist
      */
     public CompletableFuture<Blocklist> getBlocklist() {
-        return client.getBlocklist();
+        return client.privacyOps.getBlocklist();
     }
 
     /**
@@ -83,7 +83,7 @@ public final class PrivacyService {
      * @return CompletableFuture resolving to Blocklist
      */
     public CompletableFuture<Blocklist> getBlocklist(String dhash) {
-        return client.getBlocklist(dhash);
+        return client.privacyOps.getBlocklist(dhash);
     }
 
     /**
@@ -94,7 +94,7 @@ public final class PrivacyService {
      * @return CompletableFuture resolving to updated Blocklist
      */
     public CompletableFuture<Blocklist> updateBlocklist(String jid, boolean block) {
-        return client.updateBlocklist(jid, block);
+        return client.privacyOps.updateBlocklist(jid, block);
     }
 
     /**
@@ -104,7 +104,7 @@ public final class PrivacyService {
      * @return CompletableFuture resolving to updated Blocklist
      */
     public CompletableFuture<Blocklist> block(String jid) {
-        return client.updateBlocklist(jid, true);
+        return client.privacyOps.updateBlocklist(jid, true);
     }
 
     /**
@@ -114,6 +114,6 @@ public final class PrivacyService {
      * @return CompletableFuture resolving to updated Blocklist
      */
     public CompletableFuture<Blocklist> unblock(String jid) {
-        return client.updateBlocklist(jid, false);
+        return client.privacyOps.updateBlocklist(jid, false);
     }
 }

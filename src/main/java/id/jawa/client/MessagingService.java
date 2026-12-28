@@ -38,7 +38,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> sendMessage(String chatJid, Wa.Message msg) {
-        return client.sendMessage(chatJid, msg);
+        return client.messageOps.sendMessage(chatJid, msg);
     }
 
     /**
@@ -49,7 +49,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> sendMessage(MessageReceiver.Decoded target, Wa.Message msg) {
-        return client.sendMessage(target, msg);
+        return client.messageOps.sendMessage(target, msg);
     }
 
     /**
@@ -60,112 +60,112 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> relayMessage(String chatJid, Wa.Message msg) {
-        return client.relayMessage(chatJid, msg);
+        return client.messageOps.relayMessage(chatJid, msg);
     }
 
     public CompletableFuture<String> forwardMessage(String chatJid, Wa.Message msg) {
-        return client.forwardMessage(chatJid, msg);
+        return client.messageOps.forwardMessage(chatJid, msg);
     }
 
     public CompletableFuture<String> forwardMessage(String chatJid,
                                                     MessageReceiver.Decoded source) {
-        return client.forwardMessage(chatJid, source);
+        return client.messageOps.forwardMessage(chatJid, source);
     }
 
     public CompletableFuture<List<String>> forwardMessage(
             List<String> chatJids, MessageReceiver.Decoded source) {
-        return client.forwardMessage(chatJids, source);
+        return client.messageOps.forwardMessage(chatJids, source);
     }
 
     public CompletableFuture<String> pinMessage(String chatJid, String targetMsgId,
                                                 String targetParticipant,
                                                 boolean fromMe, boolean pin) {
-        return client.pinMessage(chatJid, targetMsgId, targetParticipant, fromMe, pin);
+        return client.messageOps.pinMessage(chatJid, targetMsgId, targetParticipant, fromMe, pin);
     }
 
     public CompletableFuture<String> pinMessage(MessageReceiver.Decoded target,
                                                 boolean pin) {
-        return client.pinMessage(target, pin);
+        return client.messageOps.pinMessage(target, pin);
     }
 
     public CompletableFuture<String> unpinMessage(MessageReceiver.Decoded target) {
-        return client.unpinMessage(target);
+        return client.messageOps.unpinMessage(target);
     }
 
     public CompletableFuture<String> keepMessage(String chatJid, String targetMsgId,
                                                  String targetParticipant,
                                                  boolean fromMe, boolean keep) {
-        return client.keepMessage(chatJid, targetMsgId, targetParticipant, fromMe, keep);
+        return client.messageOps.keepMessage(chatJid, targetMsgId, targetParticipant, fromMe, keep);
     }
 
     public CompletableFuture<String> keepMessage(MessageReceiver.Decoded target,
                                                  boolean keep) {
-        return client.keepMessage(target, keep);
+        return client.messageOps.keepMessage(target, keep);
     }
 
     public CompletableFuture<String> unkeepMessage(MessageReceiver.Decoded target) {
-        return client.unkeepMessage(target);
+        return client.messageOps.unkeepMessage(target);
     }
 
     public CompletableFuture<String> sendBroadcastList(
             String listJid, List<String> recipients, Wa.Message message) {
-        return client.sendBroadcastList(listJid, recipients, message);
+        return client.messageOps.sendBroadcastList(listJid, recipients, message);
     }
 
     public CompletableFuture<String> sendBroadcastText(
             String listJid, List<String> recipients, String text) {
-        return client.sendBroadcastText(listJid, recipients, text);
+        return client.messageOps.sendBroadcastText(listJid, recipients, text);
     }
 
     public CompletableFuture<String> sendBroadcastList(
             BroadcastLists.BroadcastList list, Wa.Message message) {
-        return client.sendBroadcastList(list, message);
+        return client.messageOps.sendBroadcastList(list, message);
     }
 
     public CompletableFuture<String> saveBroadcastList(
             String listJid, String name, List<String> recipients) {
-        return client.saveBroadcastList(listJid, name, recipients);
+        return client.messageOps.saveBroadcastList(listJid, name, recipients);
     }
 
     public CompletableFuture<String> createBroadcastList(
             String name, List<String> recipients) {
-        return client.createBroadcastList(name, recipients);
+        return client.messageOps.createBroadcastList(name, recipients);
     }
 
     public CompletableFuture<BinaryNode> deleteBroadcastList(String listJid) {
-        return client.deleteBroadcastList(listJid);
+        return client.messageOps.deleteBroadcastList(listJid);
     }
 
     public CompletableFuture<String> sendText(String chatJid, String text) {
-        return client.sendText(chatJid, text);
+        return client.messageOps.sendText(chatJid, text);
     }
 
     public CompletableFuture<String> sendLinkPreview(String chatJid, String text,
                                                      LinkPreview.Preview preview) {
-        return client.sendLinkPreview(chatJid, text, preview);
+        return client.messageOps.sendLinkPreview(chatJid, text, preview);
     }
 
     public CompletableFuture<String> sendLinkPreview(String chatJid, String text,
                                                      String url, String title,
                                                      String description,
                                                      byte[] thumbnail) {
-        return client.sendLinkPreview(chatJid, text, url, title, description, thumbnail);
+        return client.messageOps.sendLinkPreview(chatJid, text, url, title, description, thumbnail);
     }
 
     public CompletableFuture<String> scheduleMessage(String chatJid,
                                                      Wa.Message msg,
                                                      Instant sendAt) {
-        return client.scheduleMessage(chatJid, msg, sendAt);
+        return client.messageOps.scheduleMessage(chatJid, msg, sendAt);
     }
 
     public CompletableFuture<String> scheduleText(String chatJid, String text,
                                                   Instant sendAt) {
-        return client.scheduleText(chatJid, text, sendAt);
+        return client.messageOps.scheduleText(chatJid, text, sendAt);
     }
 
     public CompletableFuture<Void> unscheduleMessage(String chatJid,
                                                      String msgId) {
-        return client.unscheduleMessage(chatJid, msgId);
+        return client.messageOps.unscheduleMessage(chatJid, msgId);
     }
 
     /**
@@ -176,7 +176,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> sendText(MessageReceiver.Decoded target, String text) {
-        return client.sendText(target, text);
+        return client.messageOps.sendText(target, text);
     }
 
     /**
@@ -188,7 +188,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> sendTextWithMentions(String chatJid, String text, List<String> mentionedJids) {
-        return client.sendTextWithMentions(chatJid, text, mentionedJids);
+        return client.messageOps.sendTextWithMentions(chatJid, text, mentionedJids);
     }
 
     /**
@@ -202,7 +202,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> sendReply(String chatJid, String text, String quotedMsgId, String quotedSenderJid, String quotedText) {
-        return client.sendReply(chatJid, text, quotedMsgId, quotedSenderJid, quotedText);
+        return client.messageOps.sendReply(chatJid, text, quotedMsgId, quotedSenderJid, quotedText);
     }
 
     /**
@@ -215,7 +215,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> sendReply(String chatJid, String text, String quotedMsgId, String quotedSenderJid) {
-        return client.sendReply(chatJid, text, quotedMsgId, quotedSenderJid, "");
+        return client.messageOps.sendReply(chatJid, text, quotedMsgId, quotedSenderJid, "");
     }
 
     /**
@@ -226,7 +226,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> sendReply(MessageReceiver.Decoded target, String text) {
-        return client.sendReply(target, text);
+        return client.messageOps.sendReply(target, text);
     }
 
     /**
@@ -242,57 +242,57 @@ public final class MessagingService {
     /** Sends an AI rich response message. */
     public CompletableFuture<String> sendRichResponse(
             String chatJid, List<RichMessage.Submessage> submessages) {
-        return client.sendRichResponse(chatJid, submessages);
+        return client.interactiveOps.sendRichResponse(chatJid, submessages);
     }
 
     /** Sends a rich message with a unified-response JSON payload. */
     public CompletableFuture<String> sendRichUnified(
             String chatJid, String json, List<RichMessage.Submessage> fallback) {
-        return client.sendRichUnified(chatJid, json, fallback);
+        return client.interactiveOps.sendRichUnified(chatJid, json, fallback);
     }
 
     /** Prompts a bot JID directly; replies stream via onBotChunk. */
     public CompletableFuture<String> sendBotPrompt(
             String botJid, String personaId, String text) {
-        return client.sendBotPrompt(botJid, personaId, text);
+        return client.interactiveOps.sendBotPrompt(botJid, personaId, text, null);
     }
 
     public CompletableFuture<String> sendBotPrompt(
             String botJid, String personaId, String text, String threadId) {
-        return client.sendBotPrompt(botJid, personaId, text, threadId);
+        return client.interactiveOps.sendBotPrompt(botJid, personaId, text, threadId);
     }
 
     /** Prompts Meta AI with discovery and fallback identity. */
     public CompletableFuture<String> sendMetaAiPrompt(String text) {
-        return client.sendMetaAiPrompt(text);
+        return client.interactiveOps.sendMetaAiPrompt(text);
     }
 
     public CompletableFuture<String> sendMetaAiPrompt(String text,
                                                       String threadId) {
-        return client.sendMetaAiPrompt(text, threadId);
+        return client.interactiveOps.sendMetaAiPrompt(text, threadId);
     }
 
     /** Invokes a bot inline in a group via mention plus sidecar. */
     public CompletableFuture<String> invokeBotInGroup(
             String groupJid, String botJid, String personaId, String text) {
-        return client.invokeBotInGroup(groupJid, botJid, personaId, text);
+        return client.groupOps.invokeBotInGroup(groupJid, botJid, personaId, text);
     }
 
     /** Edits a message with arbitrary content, including rich. */
     public CompletableFuture<String> sendEdit(
             String chatJid, String targetMsgId, Wa.Message newContent) {
-        return client.sendEdit(chatJid, targetMsgId, newContent);
+        return client.messageOps.sendEdit(chatJid, targetMsgId, newContent);
     }
 
     public CompletableFuture<String> sendPoll(String chatJid, String title, List<String> options, int selectableCount) {
-        return client.sendPoll(chatJid, title, options, selectableCount);
+        return client.interactiveOps.sendPoll(chatJid, title, options, selectableCount);
     }
 
     /** Extended poll (V6 end time / hidden voters / add-option). */
     public CompletableFuture<String> sendAdvancedPoll(String chatJid, String title,
             List<String> options, int selectableCount,
             InteractiveMessages.PollOptions pollOptions) {
-        return client.sendAdvancedPoll(chatJid, title, options,
+        return client.interactiveOps.sendAdvancedPoll(chatJid, title, options,
             selectableCount, pollOptions);
     }
 
@@ -305,34 +305,34 @@ public final class MessagingService {
     /** Image poll with one uploaded image per option. */
     public CompletableFuture<String> sendImagePoll(String chatJid, String title,
             List<JaWaClient.ImagePollOptionInput> options, int selectableCount) {
-        return client.sendImagePoll(chatJid, title, options, selectableCount);
+        return client.interactiveOps.sendImagePoll(chatJid, title, options, selectableCount);
     }
 
     /** Adds one option to an existing poll. */
     public CompletableFuture<String> addPollOption(String chatJid,
             String pollMsgId, String pollSenderJid, String optionName) {
-        return client.addPollOption(chatJid, pollMsgId, pollSenderJid, optionName);
+        return client.interactiveOps.addPollOption(chatJid, pollMsgId, pollSenderJid, optionName);
     }
 
     /** Hydrated template message. */
     public CompletableFuture<String> sendTemplate(String chatJid, String title,
             String body, String footer, String templateId,
             List<InteractiveMessages.TemplateButton> buttons) {
-        return client.sendTemplate(chatJid, title, body, footer, templateId,
+        return client.interactiveOps.sendTemplate(chatJid, title, body, footer, templateId,
             buttons);
     }
 
     /** Calendar event. */
     public CompletableFuture<String> sendEvent(String chatJid,
             InteractiveMessages.EventDetails event) {
-        return client.sendEvent(chatJid, event);
+        return client.interactiveOps.sendEvent(chatJid, event);
     }
 
     /** Encrypted RSVP to a stored-secret event. */
     public CompletableFuture<String> sendEventRsvp(String chatJid,
             String eventMsgId, String eventSenderJid,
             InteractiveMessages.Rsvp rsvp, int extraGuests) {
-        return client.sendEventRsvp(chatJid, eventMsgId, eventSenderJid, rsvp,
+        return client.interactiveOps.sendEventRsvp(chatJid, eventMsgId, eventSenderJid, rsvp,
             extraGuests);
     }
 
@@ -348,7 +348,7 @@ public final class MessagingService {
     public CompletableFuture<String> sendPollVote(String chatJid, String pollMsgId,
                                                   String pollSenderJid,
                                                   List<String> selectedOptions) {
-        return client.sendPollVote(chatJid, pollMsgId, pollSenderJid, selectedOptions);
+        return client.interactiveOps.sendPollVote(chatJid, pollMsgId, pollSenderJid, selectedOptions);
     }
 
     /**
@@ -360,7 +360,7 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendPollVote(MessageReceiver.Decoded poll,
                                                   List<String> selectedOptions) {
-        return client.sendPollVote(poll, selectedOptions);
+        return client.interactiveOps.sendPollVote(poll, selectedOptions);
     }
 
     /**
@@ -369,7 +369,7 @@ public final class MessagingService {
      * messages already carry this in {@code decoded.addon()} when possible.
      */
     public Optional<DecryptedAddon> decryptAddon(MessageReceiver.Decoded decoded) {
-        return client.decryptAddon(decoded);
+        return client.interactiveOps.decryptAddon(decoded);
     }
 
     /** Sends an encrypted reaction to a message whose secret is stored. */
@@ -382,13 +382,13 @@ public final class MessagingService {
     public CompletableFuture<String> sendEncComment(String chatJid, String targetMsgId,
                                                     String targetSenderJid,
                                                     Wa.Message comment) {
-        return client.sendEncComment(chatJid, targetMsgId, targetSenderJid, comment);
+        return client.interactiveOps.sendEncComment(chatJid, targetMsgId, targetSenderJid, comment);
     }
 
     /** Sends a secret-encrypted edit, falling back to a plain edit. */
     public CompletableFuture<String> sendSecretEdit(String chatJid, String targetMsgId,
                                                     String newText) {
-        return client.sendSecretEdit(chatJid, targetMsgId, newText);
+        return client.interactiveOps.sendSecretEdit(chatJid, targetMsgId, newText);
     }
 
     /**
@@ -402,7 +402,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> sendLocation(String chatJid, double lat, double lng, String name, String address) {
-        return client.sendLocation(chatJid, lat, lng, name, address);
+        return client.messageOps.sendLocation(chatJid, lat, lng, name, address);
     }
 
     /**
@@ -431,13 +431,13 @@ public final class MessagingService {
 
     public CompletableFuture<String> sendLiveLocation(
             String chatJid, MessageEncoder.LiveLocation location) {
-        return client.sendLiveLocation(chatJid, location);
+        return client.messageOps.sendLiveLocation(chatJid, location);
     }
 
     public CompletableFuture<String> sendLiveLocation(
             String chatJid, double latitude, double longitude, String caption,
             long sequenceNumber) {
-        return client.sendLiveLocation(
+        return client.messageOps.sendLiveLocation(
             chatJid, latitude, longitude, caption, sequenceNumber);
     }
 
@@ -450,19 +450,19 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> sendContact(String chatJid, String displayName, String vcard) {
-        return client.sendContact(chatJid, displayName, vcard);
+        return client.profileOps.sendContact(chatJid, displayName, vcard);
     }
 
 
     public CompletableFuture<String> sendContacts(
             String chatJid, String displayName,
             List<MessageEncoder.ContactCard> contacts) {
-        return client.sendContacts(chatJid, displayName, contacts);
+        return client.profileOps.sendContacts(chatJid, displayName, contacts);
     }
 
     public CompletableFuture<String> sendContacts(
             String chatJid, List<MessageEncoder.ContactCard> contacts) {
-        return client.sendContacts(chatJid, contacts);
+        return client.profileOps.sendContacts(chatJid, contacts);
     }
 
     /**
@@ -476,7 +476,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to reaction message ID
      */
     public CompletableFuture<String> sendReaction(String chatJid, String targetMsgId, String targetParticipant, boolean fromMe, String emoji) {
-        return client.sendReaction(chatJid, targetMsgId, targetParticipant, fromMe, emoji);
+        return client.messageOps.sendReaction(chatJid, targetMsgId, targetParticipant, fromMe, emoji);
     }
 
     /**
@@ -487,7 +487,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to reaction message ID
      */
     public CompletableFuture<String> sendReaction(MessageReceiver.Decoded target, String emoji) {
-        return client.sendReaction(target, emoji);
+        return client.messageOps.sendReaction(target, emoji);
     }
 
     /**
@@ -503,7 +503,7 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendListMessage(String chatJid, String title, String body, String footer, String buttonText,
                                                      List<MessageEncoder.ListSection> sections) {
-        return client.sendListMessage(chatJid, title, body, footer, buttonText, sections);
+        return client.interactiveOps.sendListMessage(chatJid, title, body, footer, buttonText, sections);
     }
 
     /**
@@ -517,18 +517,18 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendCtaButtons(String chatJid, String body, String footer,
                                                     List<MessageEncoder.CtaButton> buttons) {
-        return client.sendCtaButtons(chatJid, body, footer, buttons);
+        return client.interactiveOps.sendCtaButtons(chatJid, body, footer, buttons);
     }
 
     public CompletableFuture<String> sendGalaxyMessage(String chatJid, String body, String footer,
                                                        InteractiveMessages.GalaxyFlow flow) {
-        return client.sendGalaxyMessage(chatJid, body, footer, flow);
+        return client.interactiveOps.sendGalaxyMessage(chatJid, body, footer, flow);
     }
 
     public CompletableFuture<String> sendGalaxyMessage(String chatJid, String body, String footer,
                                                        InteractiveMessages.GalaxyFlow flow,
                                                        byte[] headerImageBytes, String mimetype) {
-        return client.sendGalaxyMessage(chatJid, body, footer, flow,
+        return client.interactiveOps.sendGalaxyMessage(chatJid, body, footer, flow,
             headerImageBytes, mimetype);
     }
 
@@ -543,7 +543,7 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendButtonsMessage(String chatJid, String body, String footer,
                                                        List<MessageEncoder.QuickReplyButton> buttons) {
-        return client.sendButtonsMessage(chatJid, body, footer, buttons);
+        return client.interactiveOps.sendButtonsMessage(chatJid, body, footer, buttons);
     }
 
     /**
@@ -558,7 +558,7 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendCarousel(String chatJid, String body, String footer,
                                                  List<JaWaClient.CarouselCardInput> cards, Wa.ContextInfo quoted) {
-        return client.sendCarousel(chatJid, body, footer, cards, quoted);
+        return client.interactiveOps.sendCarousel(chatJid, body, footer, cards, quoted);
     }
 
     /**
@@ -572,7 +572,7 @@ public final class MessagingService {
      */
     public CompletableFuture<String> sendCarousel(String chatJid, String body, String footer,
                                                  List<JaWaClient.CarouselCardInput> cards) {
-        return client.sendCarousel(chatJid, body, footer, cards, null);
+        return client.interactiveOps.sendCarousel(chatJid, body, footer, cards, null);
     }
 
     /**
@@ -584,7 +584,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to protocol edit message ID
      */
     public CompletableFuture<String> sendEdit(String chatJid, String targetMsgId, String newText) {
-        return client.sendEdit(chatJid, targetMsgId, newText);
+        return client.messageOps.sendEdit(chatJid, targetMsgId, newText);
     }
 
     /**
@@ -595,7 +595,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to protocol edit message ID
      */
     public CompletableFuture<String> sendEdit(MessageReceiver.Decoded target, String newText) {
-        return client.sendEdit(target, newText);
+        return client.messageOps.sendEdit(target, newText);
     }
 
     /**
@@ -608,7 +608,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to protocol revoke message ID
      */
     public CompletableFuture<String> sendRevoke(String chatJid, String targetMsgId, String targetParticipant, boolean fromMe) {
-        return client.sendRevoke(chatJid, targetMsgId, targetParticipant, fromMe);
+        return client.messageOps.sendRevoke(chatJid, targetMsgId, targetParticipant, fromMe);
     }
 
     /**
@@ -618,7 +618,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to protocol revoke message ID
      */
     public CompletableFuture<String> sendRevoke(MessageReceiver.Decoded target) {
-        return client.sendRevoke(target);
+        return client.messageOps.sendRevoke(target);
     }
 
     /**
@@ -630,7 +630,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to story message ID
      */
     public CompletableFuture<String> sendStatusText(String text, int backgroundArgb, int fontType) {
-        return client.sendStatusText(text, backgroundArgb, fontType);
+        return client.profileOps.sendStatusText(text, backgroundArgb, fontType);
     }
 
     /**
@@ -640,71 +640,71 @@ public final class MessagingService {
      * @return CompletableFuture resolving to story message ID
      */
     public CompletableFuture<String> sendStatusMedia(Wa.Message mediaMsg) {
-        return client.sendStatusMedia(mediaMsg);
+        return client.mediaOps.sendStatusMedia(mediaMsg);
     }
 
     public CompletableFuture<String> sendStatusText(
             String text, int backgroundArgb, int fontType,
             List<String> audienceJids) {
-        return client.sendStatusText(text, backgroundArgb, fontType, audienceJids);
+        return client.profileOps.sendStatusText(text, backgroundArgb, fontType, audienceJids);
     }
 
     public CompletableFuture<String> sendStatusText(
             String text, int backgroundArgb, int fontType,
             StatusMessages.StatusSendOptions options) {
-        return client.sendStatusText(text, backgroundArgb, fontType, options);
+        return client.profileOps.sendStatusText(text, backgroundArgb, fontType, options);
     }
 
     public CompletableFuture<String> sendStatusMedia(
             Wa.Message mediaMsg, List<String> audienceJids) {
-        return client.sendStatusMedia(mediaMsg, audienceJids);
+        return client.mediaOps.sendStatusMedia(mediaMsg, audienceJids);
     }
 
     public CompletableFuture<String> sendStatusMedia(
             Wa.Message mediaMsg, StatusMessages.StatusSendOptions options) {
-        return client.sendStatusMedia(mediaMsg, options);
+        return client.mediaOps.sendStatusMedia(mediaMsg, options);
     }
 
     public CompletableFuture<String> sendStatus(
             Wa.Message message, StatusMessages.StatusSendOptions options) {
-        return client.sendStatus(message, options);
+        return client.profileOps.sendStatus(message, options);
     }
 
     public CompletableFuture<String> sendStatus(
             Wa.Message message, List<String> audienceJids,
             List<String> mentionJids) {
-        return client.sendStatus(message, audienceJids, mentionJids);
+        return client.profileOps.sendStatus(message, audienceJids, mentionJids);
     }
 
     public CompletableFuture<String> sendStatusMention(
             String targetJid, String statusMsgId) {
-        return client.sendStatusMention(targetJid, statusMsgId);
+        return client.profileOps.sendStatusMention(targetJid, statusMsgId);
     }
 
     public CompletableFuture<String> sendGroupStatus(
             String groupJid, Wa.Message message) {
-        return client.sendGroupStatus(groupJid, message);
+        return client.groupOps.sendGroupStatus(groupJid, message);
     }
 
     public CompletableFuture<String> sendGroupStatusText(
             String groupJid, String text, int backgroundArgb, int fontType) {
-        return client.sendGroupStatusText(groupJid, text, backgroundArgb, fontType);
+        return client.groupOps.sendGroupStatusText(groupJid, text, backgroundArgb, fontType);
     }
 
     public CompletableFuture<String> deleteStatus(
             String statusMsgId, List<String> audienceJids) {
-        return client.deleteStatus(statusMsgId, audienceJids);
+        return client.profileOps.deleteStatus(statusMsgId, audienceJids);
     }
 
     public CompletableFuture<String> deleteGroupStatus(
             String groupJid, String statusMsgId, String authorJid,
             boolean fromMe) {
-        return client.deleteGroupStatus(groupJid, statusMsgId, authorJid, fromMe);
+        return client.groupOps.deleteGroupStatus(groupJid, statusMsgId, authorJid, fromMe);
     }
 
     public void sendStatusReceipt(String chatJid, String msgId,
                                   String authorJid, String type) {
-        client.sendStatusReceipt(chatJid, msgId, authorJid, type);
+        client.profileOps.sendStatusReceipt(chatJid, msgId, authorJid, type);
     }
 
     /**
@@ -715,7 +715,7 @@ public final class MessagingService {
      * @param senderJid Sender participant JID
      */
     public void sendReadReceipt(String chatJid, String msgId, String senderJid) {
-        client.sendReadReceipt(chatJid, msgId, senderJid);
+        client.retryOps.sendReadReceipt(chatJid, msgId, senderJid);
     }
 
     /**
@@ -724,7 +724,7 @@ public final class MessagingService {
      * @param target Decoded message
      */
     public void sendReadReceipt(MessageReceiver.Decoded target) {
-        client.sendReadReceipt(target);
+        client.retryOps.sendReadReceipt(target);
     }
 
     /**
@@ -735,7 +735,7 @@ public final class MessagingService {
      * @param senderJid Sender participant JID
      */
     public void sendPlayedReceipt(String chatJid, String msgId, String senderJid) {
-        client.sendPlayedReceipt(chatJid, msgId, senderJid);
+        client.retryOps.sendPlayedReceipt(chatJid, msgId, senderJid);
     }
 
     /**
@@ -744,7 +744,7 @@ public final class MessagingService {
      * @param target Decoded message
      */
     public void sendPlayedReceipt(MessageReceiver.Decoded target) {
-        client.sendPlayedReceipt(target);
+        client.retryOps.sendPlayedReceipt(target);
     }
 
     /**
@@ -755,7 +755,7 @@ public final class MessagingService {
      * @param senderJid Sender participant JID
      */
     public void sendReadReceiptBatch(String chatJid, List<String> msgIds, String senderJid) {
-        client.sendReadReceiptBatch(chatJid, msgIds, senderJid);
+        client.retryOps.sendReadReceiptBatch(chatJid, msgIds, senderJid);
     }
 
     /**
@@ -767,7 +767,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to server BinaryNode response
      */
     public CompletableFuture<BinaryNode> starMessage(String chatJid, String msgId, boolean star) {
-        return client.starMessage(chatJid, msgId, star);
+        return client.profileOps.starMessage(chatJid, msgId, star);
     }
 
     /**
@@ -779,7 +779,7 @@ public final class MessagingService {
      */
     public CompletableFuture<BinaryNode> starMessage(MessageReceiver.Decoded target, boolean star) {
         String chatJid = target.chatJid();
-        return client.starMessage(chatJid, target.msgId(), star);
+        return client.profileOps.starMessage(chatJid, target.msgId(), star);
     }
 
     /**
@@ -791,7 +791,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to sent message ID
      */
     public CompletableFuture<String> sendSticker(String chatJid, byte[] webpBytes, boolean isAnimated) {
-        return client.sendSticker(chatJid, webpBytes, isAnimated);
+        return client.mediaOps.sendSticker(chatJid, webpBytes, isAnimated);
     }
 
     /**
@@ -805,11 +805,11 @@ public final class MessagingService {
     public CompletableFuture<String> sendSticker(String chatJid, byte[] webpBytes,
                                                  boolean isAnimated,
                                                  MediaMessages.StickerMetadata metadata) {
-        return client.sendSticker(chatJid, webpBytes, isAnimated, metadata);
+        return client.mediaOps.sendSticker(chatJid, webpBytes, isAnimated, metadata);
     }
 
     public CompletableFuture<String> sendSticker(String chatJid, byte[] webpBytes) {
-        return client.sendSticker(chatJid, webpBytes, false);
+        return client.mediaOps.sendSticker(chatJid, webpBytes, false);
     }
 
     /**
@@ -819,7 +819,7 @@ public final class MessagingService {
      * @param msgId Message ID
      */
     public void sendReadSelfReceipt(String chatJid, String msgId) {
-        client.sendReadSelfReceipt(chatJid, msgId);
+        client.retryOps.sendReadSelfReceipt(chatJid, msgId);
     }
 
     /**
@@ -829,7 +829,7 @@ public final class MessagingService {
      * @param msgId Message ID
      */
     public void sendPlayedSelfReceipt(String chatJid, String msgId) {
-        client.sendPlayedSelfReceipt(chatJid, msgId);
+        client.retryOps.sendPlayedSelfReceipt(chatJid, msgId);
     }
 
     /**
@@ -845,7 +845,7 @@ public final class MessagingService {
      */
     public CompletableFuture<Void> sendMediaRetryReceipt(String messageId, String chatJid, String senderJid,
                                                          boolean isFromMe, boolean isGroup, byte[] mediaKey) {
-        return client.sendMediaRetryReceipt(messageId, chatJid, senderJid, isFromMe, isGroup, mediaKey);
+        return client.mediaOps.sendMediaRetryReceipt(messageId, chatJid, senderJid, isFromMe, isGroup, mediaKey);
     }
 
     /**
@@ -856,7 +856,7 @@ public final class MessagingService {
      * @return CompletableFuture completing when sent
      */
     public CompletableFuture<Void> sendMediaRetryReceipt(MessageReceiver.Decoded target, byte[] mediaKey) {
-        return client.sendMediaRetryReceipt(target, mediaKey);
+        return client.mediaOps.sendMediaRetryReceipt(target, mediaKey);
     }
 
     /**
@@ -871,7 +871,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to the peer message ID
      */
     public CompletableFuture<String> sendPeerMessage(Wa.Message msg) {
-        return client.sendPeerMessage(msg);
+        return client.retryOps.sendPeerMessage(msg);
     }
 
     /**
@@ -884,7 +884,7 @@ public final class MessagingService {
     public boolean requestPlaceholderResend(String chatJid, String senderJid,
                                             String msgId, long timestampSeconds,
                                             boolean fromMe) {
-        return client.requestPlaceholderResend(chatJid, senderJid, msgId,
+        return client.retryOps.requestPlaceholderResend(chatJid, senderJid, msgId,
             timestampSeconds, fromMe);
     }
 
@@ -897,6 +897,6 @@ public final class MessagingService {
     }
 
     public String generateMessageId() {
-        return client.generateMessageId();
+        return client.connectionOps.generateMessageId();
     }
 }

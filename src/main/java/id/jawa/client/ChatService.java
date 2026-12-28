@@ -27,7 +27,7 @@ public final class ChatService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> pinChat(String chatJid, boolean pin) {
-        return client.pinChat(chatJid, pin);
+        return client.profileOps.pinChat(chatJid, pin);
     }
 
     /**
@@ -38,7 +38,7 @@ public final class ChatService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> archiveChat(String chatJid, boolean archive) {
-        return client.archiveChat(chatJid, archive);
+        return client.profileOps.archiveChat(chatJid, archive);
     }
 
     /**
@@ -49,32 +49,32 @@ public final class ChatService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> muteChat(String chatJid, long durationSeconds) {
-        return client.muteChat(chatJid, durationSeconds);
+        return client.profileOps.muteChat(chatJid, durationSeconds);
     }
 
     /** Marks a chat read/unread via an app-state syncd mutation. */
     public CompletableFuture<BinaryNode> markChatAsRead(String chatJid, boolean read) {
-        return client.markChatAsRead(chatJid, read);
+        return client.profileOps.markChatAsRead(chatJid, read);
     }
 
     /** Saves/updates a contact name via an app-state syncd mutation. */
     public CompletableFuture<BinaryNode> saveContact(String chatJid, String fullName, String firstName) {
-        return client.saveContact(chatJid, fullName, firstName);
+        return client.profileOps.saveContact(chatJid, fullName, firstName);
     }
 
     /** Removes a saved contact via an app-state syncd mutation. */
     public CompletableFuture<BinaryNode> removeContact(String chatJid) {
-        return client.removeContact(chatJid);
+        return client.profileOps.removeContact(chatJid);
     }
 
     /** Creates/edits/deletes a label via an app-state syncd mutation. */
     public CompletableFuture<BinaryNode> editLabel(String labelId, String name, int color, boolean deleted) {
-        return client.editLabel(labelId, name, color, deleted);
+        return client.businessOps.editLabel(labelId, name, color, deleted);
     }
 
     /** Applies/removes a label on a chat via an app-state syncd mutation. */
     public CompletableFuture<BinaryNode> labelChat(String labelId, String chatJid, boolean labeled) {
-        return client.labelChat(labelId, chatJid, labeled);
+        return client.businessOps.labelChat(labelId, chatJid, labeled);
     }
 
     /**
@@ -86,7 +86,7 @@ public final class ChatService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> starMessage(String chatJid, String msgId, boolean star) {
-        return client.starMessage(chatJid, msgId, star);
+        return client.profileOps.starMessage(chatJid, msgId, star);
     }
 
     /**
@@ -96,7 +96,7 @@ public final class ChatService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> deleteChat(String chatJid) {
-        return client.deleteChat(chatJid);
+        return client.profileOps.deleteChat(chatJid);
     }
 
     /**
@@ -106,7 +106,7 @@ public final class ChatService {
      * @return CompletableFuture resolving to response BinaryNode
      */
     public CompletableFuture<BinaryNode> clearChat(String chatJid) {
-        return client.clearChat(chatJid);
+        return client.profileOps.clearChat(chatJid);
     }
 
     /**
@@ -116,7 +116,7 @@ public final class ChatService {
      * @param state Presence state (COMPOSING, RECORDING, PAUSED)
      */
     public void sendChatPresence(String chatJid, ChatPresence state) {
-        client.sendChatPresence(chatJid, state);
+        client.profileOps.sendChatPresence(chatJid, state);
     }
 
     /**
@@ -125,7 +125,7 @@ public final class ChatService {
      * @param available True for available, false for unavailable
      */
     public void sendPresence(boolean available) {
-        client.sendPresence(available);
+        client.profileOps.sendPresence(available);
     }
 
     /**
@@ -135,7 +135,7 @@ public final class ChatService {
      * @return CompletableFuture resolving to Map of phone number to ContactStatus
      */
     public CompletableFuture<Map<String, ContactStatus>> isOnWhatsApp(List<String> phoneNumbers) {
-        return client.isOnWhatsApp(phoneNumbers);
+        return client.profileOps.isOnWhatsApp(phoneNumbers);
     }
 
     /**
@@ -146,7 +146,7 @@ public final class ChatService {
      * @return CompletableFuture completing when updated
      */
     public CompletableFuture<Void> setDisappearingTimer(String chatJid, int timerSeconds) {
-        return client.setDisappearingTimer(chatJid, timerSeconds);
+        return client.profileOps.setDisappearingTimer(chatJid, timerSeconds);
     }
 
     /**
@@ -156,7 +156,7 @@ public final class ChatService {
      * @return Expiration seconds, or 0 if disabled
      */
     public int getDisappearingTimer(String chatJid) {
-        return client.getChatEphemeralTimer(chatJid);
+        return client.profileOps.getChatEphemeralTimer(chatJid);
     }
 
     /**
@@ -165,6 +165,6 @@ public final class ChatService {
      * @param jid Target contact JID
      */
     public void subscribePresence(String jid) {
-        client.subscribePresence(jid);
+        client.profileOps.subscribePresence(jid);
     }
 }
