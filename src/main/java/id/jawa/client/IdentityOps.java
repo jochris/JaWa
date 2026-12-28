@@ -225,6 +225,7 @@ final class IdentityOps {
             if (isOwnCurrentDevice(j)) continue;
             SignalProtocolAddress addr = SessionBootstrap.addressFor(j);
             boolean pqMissing = Jid.SERVER_LID.equals(j.server())
+                && c.sessionStorage != null
                 && !PqxdhSession.hasSession(c.sessionStorage, j);
             if (!c.protocolStore.containsSession(addr) || pqMissing) {
                 missing.add(dj);

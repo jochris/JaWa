@@ -33,6 +33,16 @@ public final class MessageSender {
 
     private record EncryptedPayload(String type, byte[] ciphertext, boolean pq) {}
 
+    static boolean isOwnIdentity(Jid candidate, AuthCreds creds) {
+        if (candidate == null || creds == null) return false;
+        Jid me = Jid.parse(creds.meJid);
+        if (me != null && candidate.user().equals(me.user())
+                && Jid.SERVER_WHATSAPP.equals(candidate.server())) return true;
+        Jid lid = Jid.parse(creds.meLid);
+        return lid != null && candidate.user().equals(lid.user())
+            && Jid.SERVER_LID.equals(candidate.server());
+    }
+
     private static EncryptedPayload encryptFor(JaWaProtocolStore store, Jid jid,
                                                byte[] plaintext)
             throws UntrustedIdentityException {
@@ -80,7 +90,7 @@ public final class MessageSender {
                 BinaryNode enc = new BinaryNode("enc", attrs, payload.ciphertext());
                 single = enc;
                 destinations.add(new BinaryNode("to", Map.of("jid", dj), List.of(enc)));
-            } catch (UntrustedIdentityException | IllegalArgumentException e) {
+            } catch (UntrustedIdentityException | IllegalArgumentException | IllegalStateException e) {
                 failed.add(dj);
                 LOG.warn("Call key encrypt failed for {}: {}", dj, e.toString());
             }
@@ -107,7 +117,6 @@ public final class MessageSender {
         Jid myJid = Jid.parse(recipientBareJid.endsWith("@lid") && creds.meLid != null && !creds.meLid.isBlank() ? creds.meLid : creds.meJid);
         if (myJid == null) throw new IllegalStateException("creds.meJid/meLid invalid");
         SignalProtocolAddress myAddr = new SignalProtocolAddress(myJid.user(), myJid.device());
-        String ownUser = myJid.user();
 
         byte[] msgPadded = MessageEncoder.encode(message);
         byte[] dsmPadded = null;
@@ -124,7 +133,7 @@ public final class MessageSender {
             if (addr.equals(myAddr)) continue;
 
             byte[] plaintext;
-            if (jid.user().equals(ownUser)) {
+            if (isOwnIdentity(jid, creds)) {
                 if (dsmPadded == null) {
                     dsmPadded = MessageEncoder.encode(
                         MessageEncoder.deviceSent(recipientBareJid, message));
@@ -147,7 +156,7 @@ public final class MessageSender {
                     Map.of("jid", dj),
                     List.of(enc));
                 participants.add(to);
-            } catch (UntrustedIdentityException | IllegalArgumentException e) {
+            } catch (UntrustedIdentityException | IllegalArgumentException | IllegalStateException e) {
                 failedRecipients.add(dj);
                 LOG.warn("Encrypt failed for {}: {}", dj, e.toString());
             }
@@ -221,7 +230,6 @@ public final class MessageSender {
         Jid myJid = Jid.parse(creds.meJid);
         if (myJid == null) throw new IllegalStateException("creds.meJid invalid");
         SignalProtocolAddress myAddr = new SignalProtocolAddress(myJid.user(), myJid.device());
-        String ownUser = myJid.user();
 
         String ownLidUser = null;
         if (creds.meLid != null && !creds.meLid.isBlank()) {
@@ -252,8 +260,8 @@ public final class MessageSender {
                     && encParsed.device() == myJid.device()) continue;
 
             byte[] plaintext;
-            boolean isOwnDevice = wireParsed.user().equals(ownUser)
-                    || (ownLidUser != null && encParsed.user().equals(ownLidUser));
+            boolean isOwnDevice = isOwnIdentity(wireParsed, creds)
+                    || isOwnIdentity(encParsed, creds);
             if (isOwnDevice) {
                 if (dsmPadded == null) {
                     dsmPadded = MessageEncoder.encode(
@@ -278,7 +286,7 @@ public final class MessageSender {
                     Map.of("jid", wireJid),
                     List.of(enc));
                 participants.add(to);
-            } catch (UntrustedIdentityException | IllegalArgumentException e) {
+            } catch (UntrustedIdentityException | IllegalArgumentException | IllegalStateException e) {
                 failedRecipients.add(wireJid);
                 LOG.warn("Encrypt failed for {} (enc={}): {}", wireJid, encJid, e.toString());
             }

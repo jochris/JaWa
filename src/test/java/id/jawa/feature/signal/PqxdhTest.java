@@ -246,5 +246,11 @@ class PqxdhTest {
         assertThat(PqxdhSession.hasSession(alice.sessions(), bob.jid())).isTrue();
         assertThat(store.containsSession(SessionBootstrap.addressFor(bob.jid())))
             .isTrue();
+        byte[] pqBefore = alice.sessions().getBytes(PqxdhSession.addressFor(bob.jid()));
+        SessionBootstrap.installAll(store, alice.creds(), List.of(
+            new PreKeyBundleFetcher.FetchedBundle(bob.jid(), bundle,
+                kyber.keyId(), kyber.publicKey(), kyber.signature())));
+        assertThat(alice.sessions().getBytes(PqxdhSession.addressFor(bob.jid())))
+            .isEqualTo(pqBefore);
     }
 }

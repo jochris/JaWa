@@ -375,8 +375,8 @@ final class ReceiveOps {
         String type = node.attr("type");
         if ("result".equals(type) || "error".equals(type)) {
             String id = node.attr("id");
-            var cb = id == null ? null : c.pendingIqResults.remove(id);
-            if (cb != null) { cb.accept(node); return true; }
+            var pending = id == null ? null : c.pendingIqResults.remove(id);
+            if (pending != null) { pending.complete(node); return true; }
         }
 
         BinaryNode pairDevice  = node.child("pair-device");

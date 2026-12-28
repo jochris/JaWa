@@ -393,11 +393,11 @@ public final class JaWaClient implements AutoCloseable {
 
     Listener listener = new Listener() {};
 
-    FrameSocket frame;
+    volatile FrameSocket frame;
 
     NoiseHandshake noise;
 
-    NoiseTransport transport;
+    volatile NoiseTransport transport;
 
     AuthCreds creds;
 
@@ -1060,7 +1060,7 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<BinaryNode> writeAppState(AppStateActions.Pending pending) { return retryOps.writeAppState(pending); }
 
-    final Map<String, Consumer<BinaryNode>> pendingIqResults
+    final Map<String, CompletableFuture<BinaryNode>> pendingIqResults
         = new ConcurrentHashMap<>();
 
     public String generateMessageId() { return connectionOps.generateMessageId(); }

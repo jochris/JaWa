@@ -35,25 +35,11 @@ public final class SessionBootstrap {
         for (var fb : bundles) {
             SignalProtocolAddress addr = addressFor(fb.address());
             try {
-                if (creds != null && fb.hasKyberPreKey()
-                        && Jid.SERVER_LID.equals(fb.address().server())
-                        && store.sessionStorage() != null) {
-                    var bundle = fb.bundle();
-                    PqxdhSession.installOutgoing(store.sessionStorage(), creds, fb.address(),
-                        new PqxdhSession.RemoteBundle(
-                            bundle.getRegistrationId(),
-                            Curve25519.stripType(bundle.getIdentityKey().serialize()),
-                            bundle.getSignedPreKeyId(),
-                            Curve25519.stripType(bundle.getSignedPreKey().serialize()),
-                            bundle.getSignedPreKeySignature(),
-                            bundle.getPreKey() == null ? null : bundle.getPreKeyId(),
-                            bundle.getPreKey() == null ? null
-                                : Curve25519.stripType(bundle.getPreKey().serialize()),
-                            fb.kyberPreKeyId(), fb.kyberPreKey(),
-                            fb.kyberPreKeySignature()));
-                    ok.add(PqxdhSession.addressFor(fb.address()));
-                    LOG.debug("PQXDH session installed for {}", fb.address());
-                }
+                installPq(store, creds, fb, ok);
+            } catch (RuntimeException e) {
+                LOG.warn("Failed to install PQ session for {}: {}", addr, e.toString());
+            }
+            try {
                 if (creds != null && Jid.SERVER_LID.equals(fb.address().server())
                         && store.containsSession(addr)) {
                     continue;
@@ -68,6 +54,30 @@ public final class SessionBootstrap {
             }
         }
         return ok;
+    }
+
+    private static void installPq(JaWaProtocolStore store, AuthCreds creds,
+                                  PreKeyBundleFetcher.FetchedBundle fb,
+                                  List<SignalProtocolAddress> ok) {
+        if (creds == null || !fb.hasKyberPreKey()
+                || !Jid.SERVER_LID.equals(fb.address().server())
+                || store.sessionStorage() == null
+                || PqxdhSession.hasSession(store.sessionStorage(), fb.address())) {
+            return;
+        }
+        var bundle = fb.bundle();
+        PqxdhSession.installOutgoing(store.sessionStorage(), creds, fb.address(),
+            new PqxdhSession.RemoteBundle(
+                bundle.getRegistrationId(),
+                Curve25519.stripType(bundle.getIdentityKey().serialize()),
+                bundle.getSignedPreKeyId(),
+                Curve25519.stripType(bundle.getSignedPreKey().serialize()),
+                bundle.getSignedPreKeySignature(),
+                null, null,
+                fb.kyberPreKeyId(), fb.kyberPreKey(),
+                fb.kyberPreKeySignature()));
+        ok.add(PqxdhSession.addressFor(fb.address()));
+        LOG.debug("PQXDH session installed for {}", fb.address());
     }
 
     public static SignalProtocolAddress addressFor(Jid jid) {

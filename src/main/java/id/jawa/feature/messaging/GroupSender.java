@@ -176,6 +176,8 @@ public final class GroupSender {
             if (jid == null) continue;
             SignalProtocolAddress addr = SessionBootstrap.addressFor(jid);
             if (addr.equals(myAddr)) continue;
+            if (MessageSender.isOwnIdentity(jid, creds)
+                    && jid.device() == myJid.device()) continue;
 
             try {
                 SessionCipher cipher = new SessionCipher(protocolStore, addr);
@@ -191,7 +193,7 @@ public final class GroupSender {
                     Map.of("jid", dj),
                     List.of(enc));
                 participants.add(to);
-            } catch (UntrustedIdentityException e) {
+            } catch (UntrustedIdentityException | IllegalStateException e) {
                 failedSkdmRecipients.add(dj);
                 LOG.warn("SKDM encrypt failed for {}: {}", dj, e.toString());
             }

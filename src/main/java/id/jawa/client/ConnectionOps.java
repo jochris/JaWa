@@ -38,10 +38,12 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 final class ConnectionOps {
@@ -249,7 +251,7 @@ final class ConnectionOps {
             if (c.keepalive != null) { c.keepalive.shutdownNow(); c.keepalive = null; }
             c.noise = null;
             c.transport = null;
-            c.pendingIqResults.clear();
+            failPendingIqs("connection lost");
         }
         try { Thread.sleep(sleepMs); }
         catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
@@ -273,7 +275,7 @@ final class ConnectionOps {
         if (c.keepalive != null) { c.keepalive.shutdownNow(); c.keepalive = null; }
         c.noise = null;
         c.transport = null;
-        c.pendingIqResults.clear();
+        failPendingIqs("connection lost");
 
         try { Thread.sleep(500); }
         catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
@@ -310,18 +312,47 @@ final class ConnectionOps {
         return "3EB0" + Bytes.toHex(prefix).toUpperCase();
     }
 
+    void failPendingIqs(String reason) {
+        var pending = new ArrayList<>(c.pendingIqResults.values());
+        c.pendingIqResults.clear();
+        for (var future : pending) {
+            future.completeExceptionally(new IllegalStateException(reason));
+        }
+    }
+
     public String sendIq(BinaryNode iq, Consumer<BinaryNode> onResponse) {
-        String id = iq.attr("id");
-        if (id == null) throw new IllegalArgumentException("iq has no id attribute");
-        if (onResponse != null) c.pendingIqResults.put(id, onResponse);
-        c.messageOps.send(iq);
-        return id;
+        sendIqAsync(iq).whenComplete((resp, err) -> {
+            if (err != null) {
+                JaWaClient.LOG.warn("IQ {} failed: {}", iq.attr("id"), err.toString());
+            } else if (onResponse != null) {
+                onResponse.accept(resp);
+            }
+        });
+        return iq.attr("id");
     }
 
     public CompletableFuture<BinaryNode> sendIqAsync(BinaryNode iq) {
-        var f = new CompletableFuture<BinaryNode>();
-        sendIq(iq, f::complete);
-        return f;
+        String id = iq.attr("id");
+        if (id == null) throw new IllegalArgumentException("iq has no id attribute");
+        var future = new CompletableFuture<BinaryNode>();
+        if (c.pendingIqResults.putIfAbsent(id, future) != null) {
+            return CompletableFuture.failedFuture(
+                new IllegalStateException("duplicate IQ id: " + id));
+        }
+        boolean sent;
+        try {
+            sent = c.messageOps.send(iq);
+        } catch (RuntimeException e) {
+            c.pendingIqResults.remove(id, future);
+            return CompletableFuture.failedFuture(e);
+        }
+        if (!sent) {
+            c.pendingIqResults.remove(id, future);
+            return CompletableFuture.failedFuture(
+                new IllegalStateException("not connected"));
+        }
+        return future.orTimeout(60, TimeUnit.SECONDS)
+            .whenComplete((resp, err) -> c.pendingIqResults.remove(id, future));
     }
 
     public CompletableFuture<String> requestPairingCode(String phoneNumber, String customCode) {
@@ -364,6 +395,7 @@ final class ConnectionOps {
         c.connectedAtEpochSec = 0;
         if (c.keepalive != null) { c.keepalive.shutdownNow(); c.keepalive = null; }
         if (c.retryScheduler != null) { c.retryScheduler.shutdownNow(); c.retryScheduler = null; }
+        failPendingIqs("client closed");
         if (c.frame != null) c.frame.close();
         c.closeLatch.countDown();
     }

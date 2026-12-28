@@ -31,9 +31,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 
 final class MediaOps {
+
+    static final Executor VIRTUAL = task -> Thread.ofVirtual().start(task);
 
     private final JaWaClient c;
 
@@ -115,16 +118,16 @@ final class MediaOps {
             byte[] mediaKey) {
         MediaCrypto.EncryptedMedia enc =
             MediaCrypto.encrypt(bytes, mediaKey, type);
-        return refreshMediaConn().thenCompose(mc -> {
-            try {
-                MediaUploader.Result up =
-                    MediaUploader.upload(mc, enc, type);
-                return CompletableFuture.completedFuture(
-                    new JaWaClient.MediaUpload(mediaKey, enc, up));
-            } catch (IOException | InterruptedException e) {
-                return CompletableFuture.failedFuture(e);
-            }
-        });
+        return refreshMediaConn().thenCompose(mc ->
+            CompletableFuture.supplyAsync(() -> {
+                try {
+                    MediaUploader.Result up =
+                        MediaUploader.upload(mc, enc, type);
+                    return new JaWaClient.MediaUpload(mediaKey, enc, up);
+                } catch (IOException | InterruptedException e) {
+                    throw new CompletionException(e);
+                }
+            }, VIRTUAL));
     }
 
     public CompletableFuture<String> sendImage(
@@ -495,10 +498,15 @@ final class MediaOps {
             if (bytes != null) return CompletableFuture.completedFuture(bytes);
             CompletableFuture<Wa.MediaRetryNotification> pending =
                 new CompletableFuture<>();
-            c.pendingMediaRetries.put(target.msgId(), pending);
+            var existing = c.pendingMediaRetries.putIfAbsent(target.msgId(), pending);
+            if (existing != null) pending = existing;
             c.pendingMediaRetryKeys.put(target.msgId(), ref.mediaKey());
-            return sendMediaRetryReceipt(target, ref.mediaKey())
-                .thenCompose(v -> pending.orTimeout(
+            var awaited = pending;
+            CompletableFuture<Void> receiptSent = existing != null
+                ? CompletableFuture.completedFuture(null)
+                : sendMediaRetryReceipt(target, ref.mediaKey());
+            return receiptSent
+                .thenCompose(v -> awaited.orTimeout(
                     timeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS))
                 .thenCompose(notification -> {
                     if (notification.getResult()
@@ -517,8 +525,7 @@ final class MediaOps {
                     });
                 })
                 .whenComplete((result, error) -> {
-                    c.pendingMediaRetries.remove(target.msgId());
-                    c.pendingMediaRetryKeys.remove(target.msgId());
+                    c.pendingMediaRetries.remove(target.msgId(), awaited);
                 });
         });
     }
@@ -767,9 +774,8 @@ final class MediaOps {
     public CompletableFuture<Void> sendMediaRetryReceipt(
             MessageReceiver.Decoded target, byte[] mediaKey) {
         boolean isGroup = target.groupJid() != null && !target.groupJid().isBlank();
-        String chatJid = isGroup ? target.groupJid() : target.senderJid();
-        String ownJid = c.creds != null && c.creds.meJid != null ? Jid.bare(c.creds.meJid) : "";
-        boolean isFromMe = !ownJid.isBlank() && ownJid.equals(Jid.bare(target.senderJid()));
+        String chatJid = target.chatJid();
+        boolean isFromMe = c.identityOps.isOwnSender(target.senderJid());
         return sendMediaRetryReceipt(target.msgId(), chatJid, target.senderJid(), isFromMe, isGroup, mediaKey);
     }
 

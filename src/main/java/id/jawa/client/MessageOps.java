@@ -19,6 +19,8 @@ import id.jawa.feature.scheduled.ScheduledMessages;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.codec.BinaryEncoder;
 import id.jawa.protocol.codec.BinaryNode;
+import id.jawa.protocol.connection.FrameSocket;
+import id.jawa.protocol.connection.NoiseTransport;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -472,7 +474,8 @@ final class MessageOps {
             for (var entry : devicesMap.entrySet()) {
                 Jid base = Jid.parse(entry.getKey());
                 if (base == null) continue;
-                boolean isTarget = targetJidObj != null && base.user().equals(targetJidObj.user());
+                boolean isTarget = targetJidObj != null && base.user().equals(targetJidObj.user())
+                    && base.server().equals(targetJidObj.server());
                 Jid wireBase = base;
                 Jid encBase = base;
                 Jid ownWire = ownWireBase(base, ownBareJid, finalRoutingJid,
@@ -590,9 +593,7 @@ final class MessageOps {
             Jid j = Jid.parse(chatJid);
             if (j != null) chatJid = j.user() + "@" + j.server();
         }
-        Jid myJid = Jid.parse(c.creds.meJid);
-        Jid senderJid = Jid.parse(target.senderJid());
-        boolean fromMe = myJid != null && senderJid != null && myJid.user().equals(senderJid.user());
+        boolean fromMe = c.identityOps.isOwnSender(target.senderJid());
         String targetParticipant = target.groupJid() != null ? target.senderJid() : null;
         return sendReaction(chatJid, target.msgId(), targetParticipant, fromMe, emoji);
     }
@@ -688,20 +689,23 @@ final class MessageOps {
             Jid j = Jid.parse(chatJid);
             if (j != null) chatJid = j.user() + "@" + j.server();
         }
-        Jid myJid = Jid.parse(c.creds.meJid);
-        Jid senderJid = Jid.parse(target.senderJid());
-        boolean fromMe = myJid != null && senderJid != null && myJid.user().equals(senderJid.user());
+        boolean fromMe = c.identityOps.isOwnSender(target.senderJid());
         String targetParticipant = target.groupJid() != null ? target.senderJid() : null;
         return sendRevoke(chatJid, target.msgId(), targetParticipant, fromMe);
     }
 
-    public void send(BinaryNode node) {
-        if (c.transport == null || c.frame == null) {
-            JaWaClient.LOG.warn("Cannot send node while transport/frame is not connected");
-            return;
+    public boolean send(BinaryNode node) {
+        synchronized (c) {
+            NoiseTransport transport = c.transport;
+            FrameSocket frame = c.frame;
+            if (transport == null || frame == null) {
+                JaWaClient.LOG.warn("Cannot send node while transport/frame is not connected");
+                return false;
+            }
+            byte[] plain = BinaryEncoder.encode(node);
+            byte[] enc = transport.encrypt(plain);
+            frame.send(enc);
+            return true;
         }
-        byte[] plain = BinaryEncoder.encode(node);
-        byte[] enc = c.transport.encrypt(plain);
-        c.frame.send(enc);
     }
 }

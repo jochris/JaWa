@@ -625,7 +625,12 @@ final class RetryOps {
     void handleRetryReceipt(BinaryNode receipt) {
         for (RetryManager.RetryRequest request
                 : RetryManager.parseRetryReceipt(receipt, c.identityOps.ownJids())) {
-            handleRetryRequest(receipt, request);
+            try {
+                handleRetryRequest(receipt, request);
+            } catch (RuntimeException e) {
+                JaWaClient.LOG.warn("Retry resend failed for {} {}: {}",
+                    request.requesterJid(), request.msgId(), e.toString());
+            }
         }
     }
 
