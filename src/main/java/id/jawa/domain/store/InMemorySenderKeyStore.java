@@ -18,6 +18,8 @@ public final class InMemorySenderKeyStore implements SenderKeyStore {
 
     private final ConcurrentMap<SenderKeyName, byte[]> records = new ConcurrentHashMap<>();
     private final FileSenderKeyStorage storage;
+    private final ConcurrentMap<SenderKeyName, String> participantDigests =
+        new ConcurrentHashMap<>();
 
     public InMemorySenderKeyStore() {
         this(null);
@@ -46,8 +48,17 @@ public final class InMemorySenderKeyStore implements SenderKeyStore {
         }
     }
 
+    public String participantDigest(SenderKeyName name) {
+        return participantDigests.get(name);
+    }
+
+    public void participantDigest(SenderKeyName name, String digest) {
+        participantDigests.put(name, digest);
+    }
+
     public void delete(SenderKeyName name) {
         records.remove(name);
+        participantDigests.remove(name);
         if (storage != null) storage.delete(name);
     }
 

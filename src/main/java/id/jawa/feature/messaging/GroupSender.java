@@ -90,6 +90,18 @@ public final class GroupSender {
         }
     }
 
+    static String participantDigest(List<String> eligible) {
+        List<String> sorted = new ArrayList<>(eligible);
+        Collections.sort(sorted);
+        try {
+            return Base64.getEncoder().encodeToString(MessageDigest
+                .getInstance("SHA-256")
+                .digest(String.join("\n", sorted).getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     public static String computeParticipantListHash(List<String> participantDeviceJids) {
         if (participantDeviceJids == null || participantDeviceJids.isEmpty()) {
             return "";
@@ -158,6 +170,27 @@ public final class GroupSender {
         SignalProtocolAddress myAddr = new SignalProtocolAddress(myJid.user(), myJid.device());
 
         SenderKeyName senderKeyName = new SenderKeyName(groupJid, myAddr);
+        List<String> eligible = new ArrayList<>();
+        for (String dj : participantDeviceJids) {
+            Jid jid = Jid.parse(dj);
+            if (jid == null) continue;
+            SignalProtocolAddress addr = SessionBootstrap.addressFor(jid);
+            if (addr.equals(myAddr)) continue;
+            if (MessageSender.isOwnIdentity(jid, creds)
+                    && jid.device() == myJid.device()) continue;
+            if (!eligible.contains(dj)) eligible.add(dj);
+        }
+        if (eligible.isEmpty()) {
+            throw new IllegalStateException("no eligible participant devices");
+        }
+        String digest = participantDigest(eligible);
+        if (senderKeyStore instanceof InMemorySenderKeyStore store) {
+            String known = store.participantDigest(senderKeyName);
+            if ((known == null && !store.isEmpty(senderKeyName))
+                    || (known != null && !known.equals(digest))) {
+                store.delete(senderKeyName);
+            }
+        }
         GroupSessionBuilder builder = new GroupSessionBuilder(senderKeyStore);
         SenderKeyDistributionMessage skdm = builder.create(senderKeyName);
         byte[] axoBytes = skdm.serialize();
@@ -183,13 +216,9 @@ public final class GroupSender {
         List<String> failedSkdmRecipients = new ArrayList<>();
         boolean includeDeviceIdentity = false;
 
-        for (String dj : participantDeviceJids) {
+        for (String dj : eligible) {
             Jid jid = Jid.parse(dj);
-            if (jid == null) continue;
             SignalProtocolAddress addr = SessionBootstrap.addressFor(jid);
-            if (addr.equals(myAddr)) continue;
-            if (MessageSender.isOwnIdentity(jid, creds)
-                    && jid.device() == myJid.device()) continue;
 
             try {
                 SessionCipher cipher = new SessionCipher(protocolStore, addr);
@@ -214,6 +243,9 @@ public final class GroupSender {
         if (participants.isEmpty() && !failedSkdmRecipients.isEmpty()) {
             throw new IllegalStateException(
                 "SKDM could not be encrypted for any participant device");
+        }
+        if (senderKeyStore instanceof InMemorySenderKeyStore store) {
+            store.participantDigest(senderKeyName, digest);
         }
         String mediaType = getMediaTypeFromMessage(message);
         Map<String, String> encAttrs = new LinkedHashMap<>();

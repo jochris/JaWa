@@ -460,6 +460,7 @@ final class ConnectionOps {
             try {
                 c.store.clear();
             } catch (Exception ignored) {}
+            c.protocolStore = null;
             close();
             return null;
         });

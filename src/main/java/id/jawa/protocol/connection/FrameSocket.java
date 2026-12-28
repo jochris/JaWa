@@ -28,7 +28,7 @@ public final class FrameSocket implements AutoCloseable {
 
     private static final byte[] CLOSED_SENTINEL = new byte[0];
 
-    private final BlockingQueue<byte[]> incoming = new LinkedBlockingQueue<>();
+    private final BlockingQueue<byte[]> incoming = new LinkedBlockingQueue<>(1024);
     private final AtomicBoolean introSent = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final byte[] introHeader;
@@ -153,6 +153,8 @@ public final class FrameSocket implements AutoCloseable {
         @Override
         public void onError(WebSocket s, WebSocketException cause) {
             LOG.warn("WS error", cause);
+            closed.set(true);
+            incoming.offer(CLOSED_SENTINEL);
         }
         @Override
         public void onDisconnected(WebSocket s, WebSocketFrame serverCloseFrame,
@@ -188,7 +190,10 @@ public final class FrameSocket implements AutoCloseable {
             if (readBufLen - offset - 3 < len) break;
             byte[] frame = new byte[len];
             System.arraycopy(readBuf, offset + 3, frame, 0, len);
-            incoming.add(frame);
+            if (!incoming.offer(frame)) {
+                close();
+                throw new IllegalStateException("incoming queue full");
+            }
             offset += 3 + len;
         }
         if (offset > 0) {
