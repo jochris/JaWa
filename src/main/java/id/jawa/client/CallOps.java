@@ -4,6 +4,7 @@ import id.jawa.domain.model.Jid;
 import id.jawa.domain.model.PrivacyToken;
 import id.jawa.feature.call.CallMedia;
 import id.jawa.feature.call.CallSignaling;
+import id.jawa.feature.identity.IdentityManager;
 import id.jawa.feature.messaging.MessageEncoder;
 import id.jawa.feature.messaging.MessageSender;
 import id.jawa.feature.signal.PqxdhSession;
@@ -14,7 +15,9 @@ import id.jawa.protocol.crypto.Curve25519;
 import id.jawa.protocol.crypto.KeyPair25519;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
 final class CallOps {
 
@@ -38,18 +41,28 @@ final class CallOps {
         return me.user() + ":" + me.device() + "@" + Jid.SERVER_WHATSAPP;
     }
 
-    String resolveCallPeer(String peerJid) {
+    CompletableFuture<String> resolveCallPeer(String peerJid) {
+        return resolveCallPeer(peerJid, c.identityOps::fetchLidForPn);
+    }
+
+    CompletableFuture<String> resolveCallPeer(String peerJid,
+            Function<String, CompletableFuture<Optional<String>>> lidLookup) {
         String bare = Jid.bare(peerJid);
         if (bare == null) throw new IllegalArgumentException("invalid peer JID");
-        if (bare.endsWith("@lid")) return bare;
-        return c.identityManager.lidForPn(bare).orElse(bare);
+        if (IdentityManager.isLid(bare)) return CompletableFuture.completedFuture(bare);
+        var cached = c.identityManager.lidForPn(bare);
+        if (cached.isPresent()) return CompletableFuture.completedFuture(cached.get());
+        return lidLookup.apply(bare).thenApply(lid -> lid.orElse(bare));
     }
 
     public CompletableFuture<CallSignaling.Info> startCall(String peerJid, boolean video) {
         if (c.creds == null || c.creds.meJid == null) {
             return CompletableFuture.failedFuture(new IllegalStateException("Not logged in"));
         }
-        String peer = resolveCallPeer(peerJid);
+        return resolveCallPeer(peerJid).thenCompose(peer -> startCallToPeer(peer, video));
+    }
+
+    private CompletableFuture<CallSignaling.Info> startCallToPeer(String peer, boolean video) {
         String creator = ownCallCreator();
         String callId = CallSignaling.newCallId();
         byte[] callKey = CallSignaling.newCallKey();

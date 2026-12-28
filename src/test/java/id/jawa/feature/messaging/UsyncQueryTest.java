@@ -128,6 +128,17 @@ class UsyncQueryTest {
     }
 
     @Test
+    void parseLidMappingsExtractsLidForPnUser() {
+        BinaryNode user = new BinaryNode("user", Map.of("jid", "628111@s.whatsapp.net"), List.of(
+            new BinaryNode("lid", Map.of("val", "999@lid"), null)));
+        BinaryNode result = new BinaryNode("iq", Map.of("type", "result", "id", "x"), List.of(
+            new BinaryNode("usync", Map.of("sid", "x", "mode", "query"), List.of(
+                new BinaryNode("list", Map.of(), List.of(user))))));
+        assertThat(UsyncQuery.parseLidMappings(result))
+            .containsEntry("999@lid", "628111@s.whatsapp.net");
+    }
+
+    @Test
     void nonResultIqThrows() {
         BinaryNode err = new BinaryNode("iq", Map.of("type", "error"), null);
         assertThatThrownBy(() -> UsyncQuery.parseDeviceListResult(err))

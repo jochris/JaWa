@@ -295,12 +295,24 @@ final class IdentityOps {
             });
     }
 
+    public CompletableFuture<Optional<String>> fetchLidForPn(String pn) {
+        var cached = c.identityManager.lidForPn(pn);
+        if (cached.isPresent()) return CompletableFuture.completedFuture(cached);
+        return queryDevices(List.of(pn), true)
+            .thenApply(devices -> c.identityManager.lidForPn(pn));
+    }
+
     public CompletableFuture<Map<String, List<DeviceInfo>>>
             queryDevices(Collection<String> targetJids) {
+        return queryDevices(targetJids, false);
+    }
+
+    CompletableFuture<Map<String, List<DeviceInfo>>>
+            queryDevices(Collection<String> targetJids, boolean forceRefresh) {
         Map<String, List<DeviceInfo>> result = new HashMap<>();
         List<String> missing = new ArrayList<>();
         for (String tj : targetJids) {
-            var cached = c.deviceCache.get(tj);
+            var cached = forceRefresh ? null : c.deviceCache.get(tj);
             if (cached != null) {
                 result.put(tj, cached);
             } else {
