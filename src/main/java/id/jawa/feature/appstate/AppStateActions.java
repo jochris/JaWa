@@ -229,4 +229,27 @@ public final class AppStateActions {
                 Wa.SyncActionValue.LabelAssociationAction.newBuilder()
                     .setLabeled(labeled)).build());
     }
+
+    public static Pending broadcastList(String listJid, String name,
+                                        List<String> recipients, boolean deleted) {
+        Wa.SyncActionValue.BusinessBroadcastListAction.Builder action =
+            Wa.SyncActionValue.BusinessBroadcastListAction.newBuilder()
+                .setDeleted(deleted);
+        if (name != null) action.setListName(name);
+        if (recipients != null) {
+            for (String recipient : recipients) {
+                if (recipient == null || recipient.isBlank()) continue;
+                Wa.SyncActionValue.BroadcastListParticipant.Builder participant =
+                    Wa.SyncActionValue.BroadcastListParticipant.newBuilder();
+                if (recipient.endsWith("@lid")) participant.setLidJid(recipient);
+                else participant.setPnJid(recipient);
+                action.addParticipants(participant.build());
+            }
+        }
+        return new Pending(PatchName.REGULAR,
+            List.of("business_broadcast_list", listJid),
+            deleted ? Wa.SyncdMutation.SyncdOperation.REMOVE
+                    : Wa.SyncdMutation.SyncdOperation.SET,
+            baseValue().setBusinessBroadcastListAction(action).build());
+    }
 }

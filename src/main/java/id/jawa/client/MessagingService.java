@@ -3,6 +3,7 @@ package id.jawa.client;
 import id.jawa.feature.bot.RichMessage;
 import id.jawa.feature.history.HistorySyncManager;
 import id.jawa.feature.interactive.InteractiveMessages;
+import id.jawa.feature.messaging.BroadcastLists;
 import id.jawa.feature.messaging.DecryptedAddon;
 import id.jawa.feature.messaging.LinkPreview;
 import id.jawa.feature.messaging.MessageEncoder;
@@ -103,6 +104,35 @@ public final class MessagingService {
 
     public CompletableFuture<String> unkeepMessage(MessageReceiver.Decoded target) {
         return client.unkeepMessage(target);
+    }
+
+    public CompletableFuture<String> sendBroadcastList(
+            String listJid, List<String> recipients, Wa.Message message) {
+        return client.sendBroadcastList(listJid, recipients, message);
+    }
+
+    public CompletableFuture<String> sendBroadcastText(
+            String listJid, List<String> recipients, String text) {
+        return client.sendBroadcastText(listJid, recipients, text);
+    }
+
+    public CompletableFuture<String> sendBroadcastList(
+            BroadcastLists.BroadcastList list, Wa.Message message) {
+        return client.sendBroadcastList(list, message);
+    }
+
+    public CompletableFuture<String> saveBroadcastList(
+            String listJid, String name, List<String> recipients) {
+        return client.saveBroadcastList(listJid, name, recipients);
+    }
+
+    public CompletableFuture<String> createBroadcastList(
+            String name, List<String> recipients) {
+        return client.createBroadcastList(name, recipients);
+    }
+
+    public CompletableFuture<BinaryNode> deleteBroadcastList(String listJid) {
+        return client.deleteBroadcastList(listJid);
     }
 
     public CompletableFuture<String> sendText(String chatJid, String text) {

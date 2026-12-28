@@ -76,6 +76,7 @@ import id.jawa.feature.media.MediaCrypto;
 import id.jawa.feature.media.MediaDownloader;
 import id.jawa.feature.media.MediaMessages;
 import id.jawa.feature.media.MediaUploader;
+import id.jawa.feature.messaging.BroadcastLists;
 import id.jawa.feature.messaging.GroupAction;
 import id.jawa.feature.messaging.GroupListQuery;
 import id.jawa.feature.messaging.DecryptedAddon;
@@ -1852,6 +1853,107 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String> unkeepMessage(MessageReceiver.Decoded target) {
         return keepMessage(target, false);
+    }
+
+    public CompletableFuture<String> sendBroadcastList(
+            String listJid, List<String> recipients, Wa.Message message) {
+        final String target;
+        final List<String> audience;
+        try {
+            target = BroadcastLists.normalizeListJid(listJid);
+            audience = resolveStatusAudience(
+                BroadcastLists.normalizeRecipients(recipients));
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        if (message == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalArgumentException("message is required"));
+        }
+        boolean lidAddressing = audience.get(0).endsWith("@lid");
+        String own = ownJidFor(audience.get(0));
+        if (own == null || IdentityManager.isLid(own) != lidAddressing) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                lidAddressing
+                    ? "own LID is unknown; cannot send LID-addressed broadcast"
+                    : "own PN JID is unknown; cannot send PN-addressed broadcast"));
+        }
+        LinkedHashSet<String> bareUsers = new LinkedHashSet<>(audience);
+        bareUsers.add(own);
+        Wa.Message outbound = prepareOutbound(target, message);
+        return queryDevices(bareUsers).thenCompose(devicesMap -> {
+            List<String> allDeviceJids = new ArrayList<>();
+            for (String bareUser : bareUsers) {
+                Jid base = Jid.parse(bareUser);
+                if (base == null) continue;
+                for (var device : devicesMap.getOrDefault(bareUser, List.of())) {
+                    String deviceJid = device.asJid(base.user(), base.server()).asString();
+                    if (!allDeviceJids.contains(deviceJid)) allDeviceJids.add(deviceJid);
+                }
+            }
+            if (allDeviceJids.isEmpty()) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                    "no devices found for broadcast recipients"));
+            }
+            return fetchBundlesAndInstallSessions(allDeviceJids).thenApply(addresses -> {
+                String msgId = generateMessageId();
+                messageSendLock.lock();
+                try {
+                    GroupSender.Result result = GroupSender.buildStanza(
+                        protocolStore, senderKeyStore, creds, msgId,
+                        target, allDeviceJids, outbound, List.of(), Map.of());
+                    send(result.stanza());
+                    sentMessageCache.put(target, msgId, outbound);
+                    messageSecrets.captureOwn(target, ownJids(), msgId, outbound,
+                        System.currentTimeMillis() / 1000L);
+                    LOG.info("Sent broadcast id={} list={} recipients={} device(s)={}",
+                        msgId, target, audience.size(), allDeviceJids.size());
+                    return msgId;
+                } finally {
+                    messageSendLock.unlock();
+                }
+            });
+        });
+    }
+
+    public CompletableFuture<String> sendBroadcastText(
+            String listJid, List<String> recipients, String text) {
+        return sendBroadcastList(listJid, recipients, MessageEncoder.text(text));
+    }
+
+    public CompletableFuture<String> sendBroadcastList(
+            BroadcastLists.BroadcastList list, Wa.Message message) {
+        return sendBroadcastList(list.listJid(), list.recipients(), message);
+    }
+
+    public CompletableFuture<String> saveBroadcastList(
+            String listJid, String name, List<String> recipients) {
+        final String target;
+        final List<String> normalized;
+        try {
+            target = BroadcastLists.normalizeListJid(listJid);
+            normalized = BroadcastLists.normalizeRecipients(recipients);
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        return writeAppState(AppStateActions.broadcastList(
+            target, name, normalized, false)).thenApply(ignored -> target);
+    }
+
+    public CompletableFuture<String> createBroadcastList(
+            String name, List<String> recipients) {
+        return saveBroadcastList(null, name, recipients);
+    }
+
+    public CompletableFuture<BinaryNode> deleteBroadcastList(String listJid) {
+        final String target;
+        try {
+            target = BroadcastLists.normalizeListJid(listJid);
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        return writeAppState(AppStateActions.broadcastList(
+            target, null, List.of(), true));
     }
 
     public CompletableFuture<String> sendText(String chatJid, String text) {

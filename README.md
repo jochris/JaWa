@@ -2084,6 +2084,19 @@ Raw `onStanza`, `onMessage`, `onAppStateMutations`, and `onHistorySync` callback
 Incoming pin and keep actions also arrive as `onMessageUpdate` typed events.
 
 
+### 41. Broadcast Lists
+
+| API | Behavior |
+| --- | --- |
+| `createBroadcastList(name, recipients)` | Saves a broadcast list through app-state and returns its `@broadcast` JID |
+| `saveBroadcastList(listJid, name, recipients)` | Creates or replaces a saved broadcast list |
+| `deleteBroadcastList(listJid)` | Deletes a saved broadcast list through app-state |
+| `sendBroadcastText(listJid, recipients, text)` | Sends text to every recipient device with sender-key fanout |
+| `sendBroadcastList(listJid, recipients, message)` | Sends any `Wa.Message` to a broadcast list |
+
+Recipients may be bare numbers, PN JIDs, or LID JIDs, but one send must resolve to a single addressing mode. A null list JID on send generates a fresh timestamp list JID.
+
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.
