@@ -50,6 +50,8 @@
         <sqlite.version>3.55.0.0</sqlite.version>
         <junit.version>6.1.3</junit.version>
         <assertj.version>3.27.7</assertj.version>
+    <jawa.debug>false</jawa.debug>
+        <jawa.debug.level>none</jawa.debug.level>
     </properties>
 
     <dependencyManagement>
@@ -166,9 +168,9 @@
                 <configuration>
                     <source>${maven.compiler.source}</source>
                     <target>${maven.compiler.target}</target>
-                    <debug>false</debug>
+                    <debug>${jawa.debug}</debug>
                     <compilerArgs>
-                        <arg>-g:none</arg>
+                        <arg>-g:${jawa.debug.level}</arg>
                         <arg>-Xlint:all</arg>
                         <arg>-Xlint:-serial</arg>
                         <arg>-Xlint:-processing</arg>
@@ -315,6 +317,13 @@
                     </plugin>
                 </plugins>
             </build>
+        </profile>
+        <profile>
+            <id>debug</id>
+            <properties>
+                <jawa.debug>true</jawa.debug>
+                <jawa.debug.level>lines,source,vars</jawa.debug.level>
+            </properties>
         </profile>
     </profiles>
 </project>
