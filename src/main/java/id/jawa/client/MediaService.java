@@ -233,6 +233,13 @@ public final class MediaService {
      * @param webpBytes WebP format image bytes
      * @return CompletableFuture resolving to sent message ID
      */
+
+    public CompletableFuture<String> sendSticker(String chatJid, byte[] webpBytes,
+                                                 boolean isAnimated,
+                                                 MediaMessages.StickerMetadata metadata) {
+        return client.sendSticker(chatJid, webpBytes, isAnimated, metadata);
+    }
+
     public CompletableFuture<String> sendSticker(String chatJid, byte[] webpBytes) {
         return client.sendSticker(chatJid, webpBytes, false);
     }

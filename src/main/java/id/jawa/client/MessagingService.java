@@ -3,6 +3,7 @@ package id.jawa.client;
 import id.jawa.feature.bot.RichMessage;
 import id.jawa.feature.history.HistorySyncManager;
 import id.jawa.feature.interactive.InteractiveMessages;
+import id.jawa.feature.media.MediaMessages;
 import id.jawa.feature.messaging.BroadcastLists;
 import id.jawa.feature.messaging.DecryptedAddon;
 import id.jawa.feature.messaging.LinkPreview;
@@ -800,6 +801,13 @@ public final class MessagingService {
      * @param webpBytes WebP file bytes
      * @return CompletableFuture resolving to sent message ID
      */
+
+    public CompletableFuture<String> sendSticker(String chatJid, byte[] webpBytes,
+                                                 boolean isAnimated,
+                                                 MediaMessages.StickerMetadata metadata) {
+        return client.sendSticker(chatJid, webpBytes, isAnimated, metadata);
+    }
+
     public CompletableFuture<String> sendSticker(String chatJid, byte[] webpBytes) {
         return client.sendSticker(chatJid, webpBytes, false);
     }

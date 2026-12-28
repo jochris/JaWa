@@ -4286,6 +4286,19 @@ public final class JaWaClient implements AutoCloseable {
                     webpBytes.length, isAnimated)));
     }
 
+    public CompletableFuture<String> sendSticker(
+            String chatJid, byte[] webpBytes, boolean isAnimated,
+            MediaMessages.StickerMetadata metadata) {
+        final byte[] prepared;
+        try {
+            prepared = metadata == null ? webpBytes
+                : MediaMessages.withStickerMetadata(webpBytes, metadata);
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        return sendSticker(chatJid, prepared, isAnimated);
+    }
+
     public CompletableFuture<String> sendSticker(String chatJid, byte[] webpBytes) {
         return sendSticker(chatJid, webpBytes, false);
     }

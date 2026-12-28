@@ -2134,6 +2134,11 @@ Prices use the wire form, thousandths of the currency unit. `originCountryCode` 
 | `sendPtv(chatJid, videoBytes, seconds)` | Sends a round PTV video note in DM, group, or newsletter |
 
 
+### 46. Sticker EXIF Metadata
+
+`sendSticker(chatJid, webpBytes, animated, new MediaMessages.StickerMetadata(packId, packName, publisher, emojis))` embeds pack metadata into the WebP EXIF chunk before upload. `MediaMessages.withStickerMetadata` and `stickerMetadataOf` expose the same transform for local files. The sticker must use the extended VP8X WebP format.
+
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.

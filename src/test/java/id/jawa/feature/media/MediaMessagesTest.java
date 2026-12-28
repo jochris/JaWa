@@ -131,4 +131,43 @@ class MediaMessagesTest {
                 ciphertext, iv, "MSG1", mediaKey);
         assertThat(decoded.getDirectPath()).isEqualTo("/fresh");
     }
+
+    @Test
+    void stickerExifMetadataRoundTrip() {
+        byte[] vp8x = new byte[10];
+        vp8x[4] = (byte) 0xFF;
+        vp8x[5] = 0x01;
+        vp8x[7] = (byte) 0xFF;
+        vp8x[8] = 0x01;
+        java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+        body.writeBytes(new byte[] {'W', 'E', 'B', 'P'});
+        body.writeBytes(new byte[] {'V', 'P', '8', 'X', 10, 0, 0, 0});
+        body.writeBytes(vp8x);
+        body.writeBytes(new byte[] {'V', 'P', '8', 'L', 1, 0, 0, 0, 0x2F, 0});
+        byte[] bodyBytes = body.toByteArray();
+        java.io.ByteArrayOutputStream riff = new java.io.ByteArrayOutputStream();
+        riff.writeBytes(new byte[] {'R', 'I', 'F', 'F'});
+        riff.write(bodyBytes.length & 0xFF);
+        riff.write((bodyBytes.length >> 8) & 0xFF);
+        riff.write(0);
+        riff.write(0);
+        riff.writeBytes(bodyBytes);
+        byte[] webp = riff.toByteArray();
+        MediaMessages.StickerMetadata metadata =
+            new MediaMessages.StickerMetadata(
+                "pack-1", "Astralune", "Nathan", java.util.List.of("🔥", "😀"));
+        byte[] tagged = MediaMessages.withStickerMetadata(webp, metadata);
+        assertThat(tagged[20] & 0x08).isNotZero();
+        MediaMessages.StickerMetadata parsed =
+            MediaMessages.stickerMetadataOf(tagged);
+        assertThat(parsed.packId()).isEqualTo("pack-1");
+        assertThat(parsed.packName()).isEqualTo("Astralune");
+        assertThat(parsed.publisher()).isEqualTo("Nathan");
+        assertThat(parsed.emojis()).containsExactly("🔥", "😀");
+        byte[] retagged = MediaMessages.withStickerMetadata(tagged,
+            new MediaMessages.StickerMetadata("pack-2", "Baru", "Nathan",
+                java.util.List.of()));
+        assertThat(MediaMessages.stickerMetadataOf(retagged).packId())
+            .isEqualTo("pack-2");
+    }
 }
