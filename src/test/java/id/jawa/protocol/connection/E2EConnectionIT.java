@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class E2EConnectionIntegrationTest {
+class E2EConnectionIT {
 
     private MockWhatsAppServer server;
 

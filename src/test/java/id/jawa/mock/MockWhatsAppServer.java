@@ -2,12 +2,11 @@ package id.jawa.mock;
 
 import id.jawa.domain.model.WaConstants;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -30,7 +29,7 @@ public final class MockWhatsAppServer implements AutoCloseable {
     private Thread serverThread;
 
     public MockWhatsAppServer() throws IOException {
-        this.serverSocket = new ServerSocket(0);
+        this.serverSocket = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
     }
 
     public int port() {
@@ -46,7 +45,9 @@ public final class MockWhatsAppServer implements AutoCloseable {
     }
 
     public void start() {
-        serverThread = Thread.ofVirtual().name("mock-wa-server").start(this::runServer);
+        serverThread = new Thread(this::runServer, "mock-wa-server");
+        serverThread.setDaemon(true);
+        serverThread.start();
     }
 
     private void runServer() {
@@ -89,17 +90,19 @@ public final class MockWhatsAppServer implements AutoCloseable {
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            if (running.get()) {
+                t.printStackTrace();
+            }
         } finally {
             closeClient();
         }
     }
 
     private boolean performWsHandshake(InputStream in, OutputStream out) throws IOException {
-        BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-        String line;
         String wsKey = null;
-        while ((line = reader.readLine()) != null && !line.isEmpty()) {
+        String line;
+        while ((line = readHeaderLine(in)) != null && !line.isEmpty()) {
             if (line.toLowerCase().startsWith("sec-websocket-key:")) {
                 wsKey = line.substring("sec-websocket-key:".length()).trim();
             }
@@ -121,6 +124,25 @@ public final class MockWhatsAppServer implements AutoCloseable {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private String readHeaderLine(InputStream in) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        int b;
+        boolean any = false;
+        while ((b = in.read()) != -1) {
+            any = true;
+            if (b == '\n') {
+                break;
+            }
+            if (b != '\r') {
+                buf.write(b);
+            }
+        }
+        if (!any) {
+            return null;
+        }
+        return buf.toString(StandardCharsets.UTF_8);
     }
 
     private byte[] readWsFrame(InputStream in) throws IOException {

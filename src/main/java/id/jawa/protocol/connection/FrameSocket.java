@@ -85,7 +85,10 @@ public final class FrameSocket implements AutoCloseable {
                     proxy.username(), proxy.password());
             }
         } else if (proxy != null) {
+            factory.getProxySettings().setHost(null);
             factory.setSSLSocketFactory(proxy.socksSslSocketFactory());
+        } else {
+            factory.getProxySettings().setHost(null);
         }
         ws = factory
                 .createSocket(wsUrl)
