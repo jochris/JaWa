@@ -48,6 +48,7 @@ import id.jawa.domain.store.InMemorySenderKeyStore;
 import id.jawa.domain.store.InMemorySignalKeyStore;
 import id.jawa.domain.store.SignalKeyStore;
 import id.jawa.domain.store.PersistentStore;
+import id.jawa.event.TypedEvents;
 import id.jawa.feature.abprops.AbProps;
 import id.jawa.feature.appstate.AppStateActions;
 import id.jawa.feature.appstate.AppStateKey;
@@ -273,6 +274,16 @@ public final class JaWaClient implements AutoCloseable {
         default void onCallRelay(String callId, CallMedia.Relay relay) {}
 
         default void onAbProps(AbProps.Snapshot snapshot) {}
+
+        default void onGroupParticipants(TypedEvents.GroupParticipantEvent event) {}
+
+        default void onPresence(TypedEvents.PresenceEvent event) {}
+
+        default void onMessageUpdate(TypedEvents.MessageUpdateEvent event) {}
+
+        default void onChatUpsert(TypedEvents.ChatUpsertEvent event) {}
+
+        default void onContactUpsert(TypedEvents.ContactUpsertEvent event) {}
 
         /**
          * Called when a delivery, read, or playback receipt is received.
@@ -1546,6 +1557,9 @@ public final class JaWaClient implements AutoCloseable {
             if (!all.isEmpty()) {
                 try { listener.onAppStateMutations(name, all); }
                 catch (Throwable t) { LOG.warn("listener.onAppStateMutations threw", t); }
+                for (AppStateProcessor.Mutation mutation : all) {
+                    dispatchTypedEvents(TypedEvents.appStateEvents(mutation));
+                }
             }
             return all;
         });
@@ -4893,6 +4907,14 @@ public final class JaWaClient implements AutoCloseable {
                 if ("mediaretry".equals(type)) {
                     handleMediaRetryNotification(node);
                 }
+                TypedEvents.GroupParticipantEvent groupEvent =
+                    TypedEvents.groupEvent(node);
+                if (groupEvent != null) {
+                    try { listener.onGroupParticipants(groupEvent); }
+                    catch (Throwable t) {
+                        LOG.warn("listener.onGroupParticipants threw", t);
+                    }
+                }
                 BinaryNode mexUpdate = node.child("update");
                 if (mexUpdate != null && mexUpdate.attr("op_name") != null) {
                     handleScheduledNotification(mexUpdate.attr("op_name"),
@@ -4949,6 +4971,15 @@ public final class JaWaClient implements AutoCloseable {
                         }
                     });
                 }
+            }
+            return false;
+        }
+
+        if ("presence".equals(node.tag()) || "chatstate".equals(node.tag())) {
+            TypedEvents.PresenceEvent event = TypedEvents.presenceEvent(node);
+            if (event != null) {
+                try { listener.onPresence(event); }
+                catch (Throwable t) { LOG.warn("listener.onPresence threw", t); }
             }
             return false;
         }
@@ -5024,6 +5055,27 @@ public final class JaWaClient implements AutoCloseable {
             return true;
         }
         return false;
+    }
+
+    private void dispatchMessageUpdate(MessageReceiver.Decoded decoded) {
+        TypedEvents.MessageUpdateEvent event = TypedEvents.messageUpdate(decoded);
+        if (event == null) return;
+        try { listener.onMessageUpdate(event); }
+        catch (Throwable t) { LOG.warn("listener.onMessageUpdate threw", t); }
+    }
+
+    private void dispatchTypedEvents(List<Object> events) {
+        for (Object event : events) {
+            try {
+                if (event instanceof TypedEvents.ChatUpsertEvent chat) {
+                    listener.onChatUpsert(chat);
+                } else if (event instanceof TypedEvents.ContactUpsertEvent contact) {
+                    listener.onContactUpsert(contact);
+                }
+            } catch (Throwable t) {
+                LOG.warn("typed event listener threw", t);
+            }
+        }
     }
 
     public void send(BinaryNode node) {
@@ -5440,6 +5492,7 @@ public final class JaWaClient implements AutoCloseable {
 
         try { listener.onMessage(decoded); }
         catch (Throwable t) { LOG.warn("listener.onMessage threw", t); }
+        dispatchMessageUpdate(decoded);
         retryPendingSenderKeyMessages(decoded);
     }
 
@@ -5493,6 +5546,7 @@ public final class JaWaClient implements AutoCloseable {
                 dispatch.msgId(), dispatch.chatJid());
             try { listener.onMessage(dispatch); }
             catch (Throwable t) { LOG.warn("listener.onMessage threw", t); }
+            dispatchMessageUpdate(dispatch);
         }
         return true;
     }
@@ -5929,6 +5983,7 @@ public final class JaWaClient implements AutoCloseable {
             catch (Throwable t) {
                 LOG.warn("listener.onHistorySync threw", t);
             }
+            dispatchTypedEvents(TypedEvents.historyEvents(chunk));
             if (!notif.getDirectPath().isBlank()) {
                 deleteMedia(notif.getDirectPath(),
                     notif.getFileEncSha256().toByteArray(),

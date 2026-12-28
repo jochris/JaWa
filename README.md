@@ -2057,6 +2057,21 @@ Large app-state collections no longer stop sync. When the server answers a snaps
 
 ---
 
+### 38. Typed Events
+
+`JaWaClient.Listener` also receives typed events, so bots do not need to parse raw stanzas for common updates:
+
+| Callback | Event | Source |
+| --- | --- | --- |
+| `onGroupParticipants` | `TypedEvents.GroupParticipantEvent` | Group add, remove, promote, demote, leave, subject, description, announce, restrict, ephemeral, and invite notifications |
+| `onPresence` | `TypedEvents.PresenceEvent` | Available, unavailable with last seen, composing, paused, and recording |
+| `onMessageUpdate` | `TypedEvents.MessageUpdateEvent` | Edit, revoke, pin, unpin, keep, unkeep, and reaction messages |
+| `onChatUpsert` | `TypedEvents.ChatUpsertEvent` | App-state archive, pin, mute, read, delete, and clear actions, plus history conversations |
+| `onContactUpsert` | `TypedEvents.ContactUpsertEvent` | App-state contact actions and history push names |
+
+Raw `onStanza`, `onMessage`, `onAppStateMutations`, and `onHistorySync` callbacks keep firing as before.
+
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.
