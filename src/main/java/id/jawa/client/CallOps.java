@@ -209,7 +209,7 @@ final class CallOps {
                     if (listener != null) listener.onError(error);
                 }
             };
-            CallMedia.Session session = CallMedia.Session.udp(callId, self, peer,
+            CallMedia.Session session = CallMedia.Session.open(callId, self, peer,
                 info.callKey(), relay, wrapped);
             c.callMediaMap.put(callId, session);
             session.start();

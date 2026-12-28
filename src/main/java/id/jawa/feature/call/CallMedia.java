@@ -84,7 +84,15 @@ public final class CallMedia {
         public byte[] authTokenFor(Endpoint endpoint) {
             byte[] token = authTokens.get(endpoint.authTokenId());
             if (token != null) return token;
-            return tokenFor(endpoint);
+            if (endpoint.authTokenId() == null && authTokens.size() == 1) {
+                return authTokens.values().stream().findFirst().orElse(null);
+            }
+            return null;
+        }
+
+        public boolean hasAuthToken(Endpoint endpoint) {
+            byte[] token = authTokenFor(endpoint);
+            return token != null && token.length > 0;
         }
 
         public List<Endpoint> ipv4Endpoints() {
@@ -692,6 +700,18 @@ public final class CallMedia {
                 .orElseThrow(() -> new IllegalStateException("no IPv4 relay endpoint"));
             return new Session(callId, selfLid, peerLid, callKey, relay,
                 endpoint, new UdpTransport(endpoint), listener);
+        }
+
+        public static Session open(String callId, String selfLid, String peerLid,
+                                   byte[] callKey, Relay relay,
+                                   Listener listener) throws Exception {
+            Endpoint endpoint = relay.ipv4Endpoints().stream().findFirst()
+                .orElseThrow(() -> new IllegalStateException("no IPv4 relay endpoint"));
+            Transport transport = relay.hasAuthToken(endpoint)
+                ? new CallDataChannel(relay, endpoint)
+                : new UdpTransport(endpoint);
+            return new Session(callId, selfLid, peerLid, callKey, relay,
+                endpoint, transport, listener);
         }
 
         public Endpoint endpoint() {
