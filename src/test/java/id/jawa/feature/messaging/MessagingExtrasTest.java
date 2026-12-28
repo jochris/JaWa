@@ -3,6 +3,8 @@ package id.jawa.feature.messaging;
 import id.jawa.proto.Wa;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -23,5 +25,19 @@ class MessagingExtrasTest {
         assertThatThrownBy(() -> MessageEncoder.liveLocationMessage(
             new MessageEncoder.LiveLocation(91, 0, null, 0L)))
             .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void buildsContactsArray() {
+        Wa.Message message = MessageEncoder.contactsArrayMessage(null, List.of(
+            MessageEncoder.ContactCard.of("Nathan", "+62 812-3456"),
+            MessageEncoder.ContactCard.of("Cheryl", "62813")));
+        assertThat(message.getContactsArrayMessage().getDisplayName())
+            .isEqualTo("2 contacts");
+        assertThat(message.getContactsArrayMessage().getContactsList()).hasSize(2);
+        assertThat(message.getContactsArrayMessage().getContacts(0).getVcard())
+            .contains("waid=628123456");
+        assertThatThrownBy(() -> MessageEncoder.contactsArrayMessage(
+            null, List.of())).isInstanceOf(IllegalArgumentException.class);
     }
 }

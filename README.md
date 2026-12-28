@@ -2120,6 +2120,11 @@ Prices use the wire form, thousandths of the currency unit. `originCountryCode` 
 `sendLiveLocation(chatJid, new MessageEncoder.LiveLocation(lat, lng, caption, sequence))` sends a live location update. Send further updates with a higher `sequenceNumber`; the full record also carries accuracy, speed, heading, time offset, and a JPEG thumbnail.
 
 
+### 44. Contact Arrays
+
+`sendContacts(chatJid, List.of(MessageEncoder.ContactCard.of("Nathan", "62812..."), ...))` sends several contact cards in one message. `ContactCard.of` builds the vCard with the WhatsApp id; pass a raw vCard through the record constructor when you need extra fields.
+
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.

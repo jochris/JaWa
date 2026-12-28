@@ -2771,6 +2771,23 @@ public final class JaWaClient implements AutoCloseable {
             : sendDmMessage(chatJid, msg);
     }
 
+
+    public CompletableFuture<String> sendContacts(
+            String chatJid, String displayName,
+            List<MessageEncoder.ContactCard> contacts) {
+        try {
+            return sendMessage(chatJid,
+                MessageEncoder.contactsArrayMessage(displayName, contacts));
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    public CompletableFuture<String> sendContacts(
+            String chatJid, List<MessageEncoder.ContactCard> contacts) {
+        return sendContacts(chatJid, null, contacts);
+    }
+
     /**
      * Posts a text Status using the whitelist audience from the current
      * Status privacy setting. Contacts/blacklist modes need an explicit

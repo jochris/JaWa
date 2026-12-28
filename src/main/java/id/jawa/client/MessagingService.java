@@ -452,6 +452,18 @@ public final class MessagingService {
         return client.sendContact(chatJid, displayName, vcard);
     }
 
+
+    public CompletableFuture<String> sendContacts(
+            String chatJid, String displayName,
+            List<MessageEncoder.ContactCard> contacts) {
+        return client.sendContacts(chatJid, displayName, contacts);
+    }
+
+    public CompletableFuture<String> sendContacts(
+            String chatJid, List<MessageEncoder.ContactCard> contacts) {
+        return client.sendContacts(chatJid, contacts);
+    }
+
     /**
      * Sends an emoji reaction to an existing message.
      *

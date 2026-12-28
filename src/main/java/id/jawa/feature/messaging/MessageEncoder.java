@@ -198,6 +198,46 @@ public final class MessageEncoder {
         return Wa.Message.newBuilder().setContactMessage(contact).build();
     }
 
+    public record ContactCard(String displayName, String vcard) {
+        public static ContactCard of(String displayName, String phoneNumber) {
+            String digits = phoneNumber == null ? ""
+                : phoneNumber.replaceAll("[^0-9]", "");
+            String vcard = "BEGIN:VCARD\nVERSION:3.0\nFN:"
+                + (displayName == null ? "" : displayName)
+                + "\nTEL;type=CELL;waid=" + digits + ":+" + digits
+                + "\nEND:VCARD";
+            return new ContactCard(displayName, vcard);
+        }
+    }
+
+    public static Wa.Message contactsArrayMessage(String displayName,
+                                                  List<ContactCard> contacts) {
+        if (contacts == null || contacts.isEmpty()) {
+            throw new IllegalArgumentException("at least one contact is required");
+        }
+        Wa.Message.ContactsArrayMessage.Builder builder =
+            Wa.Message.ContactsArrayMessage.newBuilder();
+        String name = displayName;
+        if (name == null || name.isBlank()) {
+            name = contacts.size() == 1
+                ? contacts.get(0).displayName()
+                : contacts.size() + " contacts";
+        }
+        builder.setDisplayName(name == null ? "" : name);
+        for (ContactCard contact : contacts) {
+            if (contact == null || contact.vcard() == null
+                    || contact.vcard().isBlank()) {
+                throw new IllegalArgumentException("contact vcard is required");
+            }
+            builder.addContacts(Wa.Message.ContactMessage.newBuilder()
+                .setDisplayName(contact.displayName() == null
+                    ? "" : contact.displayName())
+                .setVcard(contact.vcard()));
+        }
+        return Wa.Message.newBuilder()
+            .setContactsArrayMessage(builder.build()).build();
+    }
+
     public static Wa.Message viewOnceWrap(Wa.Message inner) {
         return Wa.Message.newBuilder()
             .setViewOnceMessageV2(Wa.Message.FutureProofMessage.newBuilder()
