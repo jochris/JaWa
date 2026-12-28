@@ -258,3 +258,4 @@ Full per-feature guides live in [docs/features.md](docs/features.md). Runnable t
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.
+
