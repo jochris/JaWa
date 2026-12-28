@@ -254,6 +254,7 @@
                 <version>3.12.0</version>
                 <configuration>
                     <doclint>none</doclint>
+                    <excludePackageNames>id.jawa.proto</excludePackageNames>
                 </configuration>
                 <executions>
                     <execution>
