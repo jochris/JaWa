@@ -2125,6 +2125,15 @@ Prices use the wire form, thousandths of the currency unit. `originCountryCode` 
 `sendContacts(chatJid, List.of(MessageEncoder.ContactCard.of("Nathan", "62812..."), ...))` sends several contact cards in one message. `ContactCard.of` builds the vCard with the WhatsApp id; pass a raw vCard through the record constructor when you need extra fields.
 
 
+### 45. GIF Playback and PTV Video Notes
+
+| API | Behavior |
+| --- | --- |
+| `sendGif(chatJid, videoBytes, caption)` | Sends an MP4 with `gifPlayback` set so it loops like a GIF |
+| `sendVideo(..., gifPlayback)` | Same flag on the full video API |
+| `sendPtv(chatJid, videoBytes, seconds)` | Sends a round PTV video note in DM, group, or newsletter |
+
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.

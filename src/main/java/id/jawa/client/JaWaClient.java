@@ -3794,7 +3794,10 @@ public final class JaWaClient implements AutoCloseable {
                     if (up.thumbnailDirectPath() != null) {
                         video.setThumbnailDirectPath(up.thumbnailDirectPath());
                     }
-                    yield Wa.Message.newBuilder().setVideoMessage(video).build();
+                    if ("gif".equals(mediaKind)) video.setGifPlayback(true);
+                    yield "ptv".equals(mediaKind)
+                        ? Wa.Message.newBuilder().setPtvMessage(video).build()
+                        : Wa.Message.newBuilder().setVideoMessage(video).build();
                 }
                 case "audio", "ptt" -> MessageEncoder.audioMessage(up.url(), up.directPath(),
                     null, up.fileSha256(), null, bytes.length, mimetype, 0, "ptt".equals(mediaKind));
@@ -4186,6 +4189,52 @@ public final class JaWaClient implements AutoCloseable {
                     u.enc().fileSha256(), u.enc().fileEncSha256(),
                     videoBytes.length, mimetype,
                     caption, seconds, width, height)));
+    }
+
+    public CompletableFuture<String> sendVideo(
+            String chatJid, byte[] videoBytes, String mimetype, String caption,
+            int seconds, int width, int height, boolean gifPlayback) {
+        return encryptAndUpload(videoBytes, MediaCrypto.MediaType.VIDEO)
+            .thenCompose(u -> sendBuiltMessage(chatJid,
+                MessageEncoder.videoMessage(
+                    u.upload().url(), u.upload().directPath(),
+                    u.mediaKey(),
+                    u.enc().fileSha256(), u.enc().fileEncSha256(),
+                    videoBytes.length, mimetype,
+                    caption, seconds, width, height, gifPlayback, false)));
+    }
+
+    public CompletableFuture<String> sendGif(
+            String chatJid, byte[] videoBytes, String mimetype, String caption,
+            int seconds, int width, int height) {
+        return sendVideo(chatJid, videoBytes, mimetype, caption,
+            seconds, width, height, true);
+    }
+
+    public CompletableFuture<String> sendGif(
+            String chatJid, byte[] videoBytes, String caption) {
+        return sendGif(chatJid, videoBytes, "video/mp4", caption, 0, 0, 0);
+    }
+
+    public CompletableFuture<String> sendPtv(
+            String chatJid, byte[] videoBytes, String mimetype,
+            int seconds, int width, int height) {
+        if (chatJid.endsWith("@newsletter")) {
+            return sendNewsletterMedia(chatJid, videoBytes, "ptv", mimetype, null);
+        }
+        return encryptAndUpload(videoBytes, MediaCrypto.MediaType.VIDEO)
+            .thenCompose(u -> sendBuiltMessage(chatJid,
+                MessageEncoder.videoMessage(
+                    u.upload().url(), u.upload().directPath(),
+                    u.mediaKey(),
+                    u.enc().fileSha256(), u.enc().fileEncSha256(),
+                    videoBytes.length, mimetype,
+                    null, seconds, width, height, false, true)));
+    }
+
+    public CompletableFuture<String> sendPtv(
+            String chatJid, byte[] videoBytes, int seconds) {
+        return sendPtv(chatJid, videoBytes, "video/mp4", seconds, 0, 0);
     }
 
     public CompletableFuture<String> sendAudio(

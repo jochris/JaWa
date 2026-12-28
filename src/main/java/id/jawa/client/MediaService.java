@@ -124,6 +124,37 @@ public final class MediaService {
         return client.sendVideo(chatJid, videoBytes, mimetype, caption, 0, 0, 0);
     }
 
+    public CompletableFuture<String> sendVideo(String chatJid, byte[] videoBytes,
+                                               String mimetype, String caption,
+                                               int seconds, int width, int height,
+                                               boolean gifPlayback) {
+        return client.sendVideo(chatJid, videoBytes, mimetype, caption,
+            seconds, width, height, gifPlayback);
+    }
+
+    public CompletableFuture<String> sendGif(String chatJid, byte[] videoBytes,
+                                             String mimetype, String caption,
+                                             int seconds, int width, int height) {
+        return client.sendGif(chatJid, videoBytes, mimetype, caption,
+            seconds, width, height);
+    }
+
+    public CompletableFuture<String> sendGif(String chatJid, byte[] videoBytes,
+                                             String caption) {
+        return client.sendGif(chatJid, videoBytes, caption);
+    }
+
+    public CompletableFuture<String> sendPtv(String chatJid, byte[] videoBytes,
+                                             String mimetype, int seconds,
+                                             int width, int height) {
+        return client.sendPtv(chatJid, videoBytes, mimetype, seconds, width, height);
+    }
+
+    public CompletableFuture<String> sendPtv(String chatJid, byte[] videoBytes,
+                                             int seconds) {
+        return client.sendPtv(chatJid, videoBytes, seconds);
+    }
+
     /**
      * Uploads and sends a view-once expiring video message.
      *

@@ -40,4 +40,18 @@ class MessagingExtrasTest {
         assertThatThrownBy(() -> MessageEncoder.contactsArrayMessage(
             null, List.of())).isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void buildsGifAndPtv() {
+        Wa.Message gif = MessageEncoder.videoMessage(
+            "https://x/v", "/v", new byte[32], new byte[32], new byte[32],
+            10L, "video/mp4", "cap", 3, 100, 100, true, false);
+        assertThat(gif.getVideoMessage().getGifPlayback()).isTrue();
+        Wa.Message ptv = MessageEncoder.videoMessage(
+            "https://x/v", "/v", new byte[32], new byte[32], new byte[32],
+            10L, "video/mp4", "cap", 3, 100, 100, false, true);
+        assertThat(ptv.hasPtvMessage()).isTrue();
+        assertThat(ptv.getPtvMessage().hasCaption()).isFalse();
+        assertThat(ptv.getPtvMessage().getSeconds()).isEqualTo(3);
+    }
 }

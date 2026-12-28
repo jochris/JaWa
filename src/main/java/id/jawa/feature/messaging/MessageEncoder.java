@@ -664,6 +664,25 @@ public final class MessageEncoder {
         return Wa.Message.newBuilder().setVideoMessage(b.build()).build();
     }
 
+    public static Wa.Message videoMessage(
+            String uploadedUrl, String directPath,
+            byte[] mediaKey, byte[] fileSha256, byte[] fileEncSha256,
+            long fileLength, String mimetype,
+            String caption, int seconds, int width, int height,
+            boolean gifPlayback, boolean ptv) {
+        Wa.Message base = videoMessage(uploadedUrl, directPath, mediaKey,
+            fileSha256, fileEncSha256, fileLength, mimetype, caption,
+            seconds, width, height);
+        Wa.Message.VideoMessage.Builder video =
+            base.getVideoMessage().toBuilder();
+        if (gifPlayback) video.setGifPlayback(true);
+        if (ptv) {
+            video.clearCaption();
+            return Wa.Message.newBuilder().setPtvMessage(video.build()).build();
+        }
+        return Wa.Message.newBuilder().setVideoMessage(video.build()).build();
+    }
+
     public static Wa.Message audioMessage(
             String uploadedUrl, String directPath,
             byte[] mediaKey, byte[] fileSha256, byte[] fileEncSha256,
