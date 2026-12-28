@@ -30,6 +30,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
@@ -129,13 +130,24 @@ final class ProfileOps {
                             "id",    iqId
                         ),
                         List.of(new BinaryNode("ping", Map.of(), null)));
-                    c.connectionOps.sendIq(ping, resp -> JaWaClient.LOG.trace("keepalive ack id={}", iqId));
+                    c.connectionOps.sendIqAsync(ping)
+                        .orTimeout(15, TimeUnit.SECONDS)
+                        .whenComplete((resp, err) -> {
+                            if (err != null && !c.closing.get() && c.frame != null) {
+                                JaWaClient.LOG.warn("Keepalive failed, closing zombie connection: {}",
+                                    err.toString());
+                                c.frame.close();
+                            }
+                        });
                 } catch (Throwable t) {
                     JaWaClient.LOG.warn("Keepalive send failed", t);
                 }
 
                 long delay = 20 + ThreadLocalRandom.current().nextInt(10);
-                c.keepalive.schedule(this, delay, TimeUnit.SECONDS);
+                ScheduledExecutorService executor = c.keepalive;
+                if (executor != null && !executor.isShutdown()) {
+                    executor.schedule(this, delay, TimeUnit.SECONDS);
+                }
             }
         };
         c.keepalive.schedule(tick, 20, TimeUnit.SECONDS);

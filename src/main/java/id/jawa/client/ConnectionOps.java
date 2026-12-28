@@ -85,7 +85,35 @@ final class ConnectionOps {
      * @throws Exception if network connection or cryptographic handshake fails
      */
     public synchronized void connect() throws Exception {
-        if (c.frame != null) throw new IllegalStateException("already connected");
+        connectInternal(true);
+    }
+
+    synchronized void connectInternal(boolean manual) throws Exception {
+        if (c.frame != null && c.frame.isOpen()) {
+            throw new IllegalStateException("already connected");
+        }
+        if (manual) {
+            c.lifecycleGeneration.incrementAndGet();
+            c.closing.set(false);
+            c.terminated.set(false);
+            if (c.closeLatch.getCount() == 0) {
+                c.closeLatch = new java.util.concurrent.CountDownLatch(1);
+            }
+        }
+        try {
+            connectLocked();
+        } catch (Exception | Error e) {
+            if (c.keepalive != null) { c.keepalive.shutdownNow(); c.keepalive = null; }
+            if (c.frame != null) { try { c.frame.close(); } catch (Throwable ignored) {} c.frame = null; }
+            c.noise = null;
+            c.transport = null;
+            failPendingIqs("connect failed");
+            throw e;
+        }
+    }
+
+    private void connectLocked() throws Exception {
+        if (c.frame != null) { try { c.frame.close(); } catch (Throwable ignored) {} c.frame = null; }
 
         if (c.syncVersion && WaConstants.WS_URL.equals(c.wsUrl)) {
             try {
@@ -177,7 +205,9 @@ final class ConnectionOps {
         if (c.kyberPreKeyStore == null) {
             c.kyberPreKeyStore = new KyberPreKeyStore((java.nio.file.Path) null);
         }
-        c.protocolStore = new JaWaProtocolStore(c.creds, c.sessionStorage);
+        if (c.protocolStore == null || c.sessionStorage != null) {
+            c.protocolStore = new JaWaProtocolStore(c.creds, c.sessionStorage);
+        }
 
         if (c.preKeyStorage != null) {
 
@@ -243,6 +273,7 @@ final class ConnectionOps {
     }
 
     void doAutoReconnect() {
+        long generation = c.lifecycleGeneration.get();
         int attempt = c.reconnectAttempts.incrementAndGet();
         long sleepMs = JaWaClient.RECONNECT_BACKOFF_MS[Math.min(attempt - 1, JaWaClient.RECONNECT_BACKOFF_MS.length - 1)];
         JaWaClient.LOG.info("Auto-reconnect attempt {} in {}ms", attempt, sleepMs);
@@ -255,9 +286,11 @@ final class ConnectionOps {
         }
         try { Thread.sleep(sleepMs); }
         catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
-        if (c.closing.get() || c.terminated.get()) return;
+        if (c.closing.get() || c.terminated.get()
+                || generation != c.lifecycleGeneration.get()
+                || (c.frame != null && c.frame.isOpen())) return;
         try {
-            connect();
+            connectInternal(false);
             JaWaClient.LOG.info("Auto-reconnect succeeded on attempt {}", attempt);
         } catch (Exception e) {
             JaWaClient.LOG.warn("Auto-reconnect attempt {} failed: {}", attempt, e.toString());
@@ -281,7 +314,7 @@ final class ConnectionOps {
         catch (InterruptedException ie) { Thread.currentThread().interrupt(); return; }
         if (c.closing.get()) return;
         try {
-            connect();
+            connectInternal(false);
             JaWaClient.LOG.info("Auto-reconnected post-pair → login mode");
         } catch (Exception e) {
             JaWaClient.LOG.error("Auto-reconnect failed", e);
@@ -391,7 +424,11 @@ final class ConnectionOps {
     }
 
     public void close() {
-        if (!c.closing.compareAndSet(false, true)) return;
+        c.lifecycleGeneration.incrementAndGet();
+        if (!c.closing.compareAndSet(false, true)) {
+            c.closeLatch.countDown();
+            return;
+        }
         c.connectedAtEpochSec = 0;
         if (c.keepalive != null) { c.keepalive.shutdownNow(); c.keepalive = null; }
         if (c.retryScheduler != null) { c.retryScheduler.shutdownNow(); c.retryScheduler = null; }

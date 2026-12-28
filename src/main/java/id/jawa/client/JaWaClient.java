@@ -516,7 +516,10 @@ public final class JaWaClient implements AutoCloseable {
 
     static final long[] RECONNECT_BACKOFF_MS = {2_000, 4_000, 8_000, 16_000, 30_000, 60_000};
 
-    final CountDownLatch closeLatch = new CountDownLatch(1);
+    volatile CountDownLatch closeLatch = new CountDownLatch(1);
+
+    final java.util.concurrent.atomic.AtomicLong lifecycleGeneration =
+        new java.util.concurrent.atomic.AtomicLong(0);
 
     static final int PRE_KEY_UPLOAD_COUNT = 30;
 
