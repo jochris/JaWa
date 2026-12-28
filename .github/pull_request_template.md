@@ -12,6 +12,11 @@ Closes # (atau Ref #)
 - [ ] ♻️ Refactoring Kode (Refactor)
 - [ ] 🧪 Penambahan / Perbaikan Unit Test (Testing)
 
+## 🤖 Penggunaan AI (AI Disclosure)
+Apakah PR ini dibuat dengan bantuan AI? Jika ya, sebutkan alat/model yang dipakai dan bagian mana yang dibantu AI. Kontributor tetap bertanggung jawab penuh atas kode yang dikirim.
+- [ ] Tidak menggunakan AI
+- [ ] Menggunakan AI: 
+
 ## ✅ Checklist
 - [ ] Kode saya mematuhi format dan konvensi penulisan project ini.
 - [ ] Saya telah menjalankan tes lokal dan semua pengujian lolos.
