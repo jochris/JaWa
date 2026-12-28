@@ -1816,6 +1816,44 @@ public final class JaWaClient implements AutoCloseable {
                 .map(CompletableFuture::join).toList());
     }
 
+    public CompletableFuture<String> pinMessage(String chatJid, String targetMsgId,
+                                                String targetParticipant,
+                                                boolean fromMe, boolean pin) {
+        Wa.Message msg = MessageEncoder.pinInChatMessage(chatJid, targetMsgId,
+            targetParticipant, fromMe, pin, System.currentTimeMillis());
+        return sendMessage(chatJid, msg);
+    }
+
+    public CompletableFuture<String> pinMessage(MessageReceiver.Decoded target,
+                                                boolean pin) {
+        return pinMessage(target.chatJid(), target.msgId(),
+            target.groupJid() != null ? target.senderJid() : null,
+            isOwnSender(target.senderJid()), pin);
+    }
+
+    public CompletableFuture<String> unpinMessage(MessageReceiver.Decoded target) {
+        return pinMessage(target, false);
+    }
+
+    public CompletableFuture<String> keepMessage(String chatJid, String targetMsgId,
+                                                 String targetParticipant,
+                                                 boolean fromMe, boolean keep) {
+        Wa.Message msg = MessageEncoder.keepInChatMessage(chatJid, targetMsgId,
+            targetParticipant, fromMe, keep, System.currentTimeMillis());
+        return sendMessage(chatJid, msg);
+    }
+
+    public CompletableFuture<String> keepMessage(MessageReceiver.Decoded target,
+                                                 boolean keep) {
+        return keepMessage(target.chatJid(), target.msgId(),
+            target.groupJid() != null ? target.senderJid() : null,
+            isOwnSender(target.senderJid()), keep);
+    }
+
+    public CompletableFuture<String> unkeepMessage(MessageReceiver.Decoded target) {
+        return keepMessage(target, false);
+    }
+
     public CompletableFuture<String> sendText(String chatJid, String text) {
         return sendMessage(chatJid, MessageEncoder.text(text));
     }

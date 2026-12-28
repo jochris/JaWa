@@ -2072,6 +2072,18 @@ Large app-state collections no longer stop sync. When the server answers a snaps
 Raw `onStanza`, `onMessage`, `onAppStateMutations`, and `onHistorySync` callbacks keep firing as before.
 
 
+### 40. Pin and Keep Messages
+
+| API | Behavior |
+| --- | --- |
+| `pinMessage(decoded, true)` / `unpinMessage(decoded)` | Pin or unpin a message for everyone in its chat |
+| `keepMessage(decoded, true)` / `unkeepMessage(decoded)` | Keep or unkeep a message in disappearing chats |
+| `pinMessage(chatJid, msgId, participant, fromMe, pin)` | Same by explicit message key |
+| `keepMessage(chatJid, msgId, participant, fromMe, keep)` | Same by explicit message key |
+
+Incoming pin and keep actions also arrive as `onMessageUpdate` typed events.
+
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.

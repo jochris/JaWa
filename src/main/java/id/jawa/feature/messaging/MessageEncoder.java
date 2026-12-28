@@ -97,6 +97,31 @@ public final class MessageEncoder {
         return out.build();
     }
 
+    public static Wa.Message pinInChatMessage(String chatJid, String targetMsgId,
+                                              String targetParticipant,
+                                              boolean fromMe, boolean pin,
+                                              long timestampMs) {
+        return Wa.Message.newBuilder().setPinInChatMessage(
+            Wa.Message.PinInChatMessage.newBuilder()
+                .setKey(messageKey(chatJid, targetParticipant, targetMsgId, fromMe))
+                .setType(pin
+                    ? Wa.Message.PinInChatMessage.Type.PIN_FOR_ALL
+                    : Wa.Message.PinInChatMessage.Type.UNPIN_FOR_ALL)
+                .setSenderTimestampMs(timestampMs)).build();
+    }
+
+    public static Wa.Message keepInChatMessage(String chatJid, String targetMsgId,
+                                               String targetParticipant,
+                                               boolean fromMe, boolean keep,
+                                               long timestampMs) {
+        return Wa.Message.newBuilder().setKeepInChatMessage(
+            Wa.Message.KeepInChatMessage.newBuilder()
+                .setKey(messageKey(chatJid, targetParticipant, targetMsgId, fromMe))
+                .setKeepType(keep ? Wa.KeepType.KEEP_FOR_ALL
+                    : Wa.KeepType.UNDO_KEEP_FOR_ALL)
+                .setTimestampMs(timestampMs)).build();
+    }
+
     public static Wa.Message text(String text) {
         return Wa.Message.newBuilder().setConversation(text).build();
     }
