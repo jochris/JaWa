@@ -9,6 +9,7 @@ import id.jawa.feature.call.CallMedia;
 import id.jawa.feature.business.CatalogWrite;
 import id.jawa.feature.identity.PrivacyTokenStanzas;
 import id.jawa.feature.messaging.DecryptedAddon;
+import id.jawa.feature.messaging.GroupSender;
 import id.jawa.feature.messaging.MessageSecretManager;
 import id.jawa.feature.messaging.MessageReceiver;
 import id.jawa.feature.messaging.RetryManager;
@@ -272,6 +273,14 @@ final class ReceiveOps {
                 TypedEvents.GroupParticipantEvent groupEvent =
                     TypedEvents.groupEvent(node);
                 if (groupEvent != null) {
+                    if (groupEvent.action() == TypedEvents.GroupAction.ADD
+                            || groupEvent.action() == TypedEvents.GroupAction.REMOVE
+                            || groupEvent.action() == TypedEvents.GroupAction.LEAVE) {
+                        GroupSender.rotateOwnSenderKey(
+                            c.senderKeyStore, c.creds, groupEvent.groupJid());
+                        c.groupCache.remove(groupEvent.groupJid());
+                        c.groupPhashMap.remove(groupEvent.groupJid());
+                    }
                     try { c.listener.onGroupParticipants(groupEvent); }
                     catch (Throwable t) {
                         JaWaClient.LOG.warn("listener.onGroupParticipants threw", t);
@@ -293,6 +302,9 @@ final class ReceiveOps {
                     Jid j = Jid.parse(from);
                     if (j != null) {
                         c.deviceCache.remove(j.user() + "@" + j.server());
+                    }
+                    for (String groupJid : c.groupCache.keySet()) {
+                        GroupSender.rotateOwnSenderKey(c.senderKeyStore, c.creds, groupJid);
                     }
                     JaWaClient.LOG.debug("Invalidated deviceCache for {}", from);
                 } else if ("w:g2".equals(node.attr("xmlns")) && from != null && from.endsWith("@g.us")) {

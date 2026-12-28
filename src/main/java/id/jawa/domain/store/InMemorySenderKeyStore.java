@@ -46,6 +46,11 @@ public final class InMemorySenderKeyStore implements SenderKeyStore {
         }
     }
 
+    public void delete(SenderKeyName name) {
+        records.remove(name);
+        if (storage != null) storage.delete(name);
+    }
+
     public boolean isEmpty(SenderKeyName name) {
         byte[] s = records.get(name);
         if ((s == null || s.length == 0) && storage != null) s = storage.get(name);

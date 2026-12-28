@@ -3,6 +3,7 @@ package id.jawa.feature.messaging;
 import com.google.protobuf.ByteString;
 import id.jawa.domain.model.AuthCreds;
 import id.jawa.domain.model.Jid;
+import id.jawa.domain.store.InMemorySenderKeyStore;
 import id.jawa.feature.signal.JaWaProtocolStore;
 import id.jawa.feature.signal.SessionBootstrap;
 import id.jawa.proto.Wa;
@@ -76,6 +77,17 @@ public final class GroupSender {
                 .setAxolotlSenderKeyDistributionMessage(ByteString.copyFrom(skdm.serialize()))
                 .build())
             .build();
+    }
+
+    public static void rotateOwnSenderKey(InMemorySenderKeyStore senderKeyStore,
+                                          AuthCreds creds, String groupJid) {
+        if (senderKeyStore == null || creds == null || groupJid == null) return;
+        for (String own : new String[]{creds.meJid, creds.meLid}) {
+            Jid jid = Jid.parse(own);
+            if (jid == null) continue;
+            senderKeyStore.delete(new SenderKeyName(groupJid,
+                new SignalProtocolAddress(jid.user(), jid.device())));
+        }
     }
 
     public static String computeParticipantListHash(List<String> participantDeviceJids) {
@@ -193,12 +205,16 @@ public final class GroupSender {
                     Map.of("jid", dj),
                     List.of(enc));
                 participants.add(to);
-            } catch (UntrustedIdentityException | IllegalStateException e) {
+            } catch (UntrustedIdentityException | IllegalStateException | IllegalArgumentException e) {
                 failedSkdmRecipients.add(dj);
                 LOG.warn("SKDM encrypt failed for {}: {}", dj, e.toString());
             }
         }
 
+        if (participants.isEmpty() && !failedSkdmRecipients.isEmpty()) {
+            throw new IllegalStateException(
+                "SKDM could not be encrypted for any participant device");
+        }
         String mediaType = getMediaTypeFromMessage(message);
         Map<String, String> encAttrs = new LinkedHashMap<>();
         encAttrs.put("v", "2");
