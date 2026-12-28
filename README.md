@@ -1,7 +1,7 @@
 # JaWa: Java WhatsApp Library
 
 [![build](https://github.com/jochris/JaWa/actions/workflows/build.yml/badge.svg)](https://github.com/jochris/JaWa/actions/workflows/build.yml)
-[![license](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![java](https://img.shields.io/badge/java-compatible-orange)](https://openjdk.org/)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.jochris/JaWa)](https://central.sonatype.com/artifact/io.github.jochris/JaWa)
 
@@ -257,5 +257,4 @@ Full per-feature guides live in [docs/features.md](docs/features.md). Runnable t
 
 ## 📄 License
 
-This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.
-
+This project is licensed under the terms of the **MIT License**. See [LICENSE](LICENSE) for details.
