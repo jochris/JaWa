@@ -57,6 +57,24 @@ public final class MessagingService {
      * @param text Text body
      * @return CompletableFuture resolving to sent message ID
      */
+    public CompletableFuture<String> relayMessage(String chatJid, Wa.Message msg) {
+        return client.relayMessage(chatJid, msg);
+    }
+
+    public CompletableFuture<String> forwardMessage(String chatJid, Wa.Message msg) {
+        return client.forwardMessage(chatJid, msg);
+    }
+
+    public CompletableFuture<String> forwardMessage(String chatJid,
+                                                    MessageReceiver.Decoded source) {
+        return client.forwardMessage(chatJid, source);
+    }
+
+    public CompletableFuture<List<String>> forwardMessage(
+            List<String> chatJids, MessageReceiver.Decoded source) {
+        return client.forwardMessage(chatJids, source);
+    }
+
     public CompletableFuture<String> sendText(String chatJid, String text) {
         return client.sendText(chatJid, text);
     }

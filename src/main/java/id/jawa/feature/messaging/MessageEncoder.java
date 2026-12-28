@@ -1,6 +1,7 @@
 package id.jawa.feature.messaging;
 
 import com.google.protobuf.ByteString;
+import com.google.protobuf.Descriptors;
 import id.jawa.feature.bot.RichMessage;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.crypto.Bytes;
@@ -40,6 +41,60 @@ public final class MessageEncoder {
         byte pad = (byte) n;
         for (int i = body.length; i < out.length; i++) out[i] = pad;
         return out;
+    }
+
+    public static Wa.Message forwarded(Wa.Message message) {
+        if (message == null) {
+            throw new IllegalArgumentException("message is required");
+        }
+        Wa.Message inner = message;
+        if (inner.hasEphemeralMessage()
+                && inner.getEphemeralMessage().hasMessage()) {
+            inner = inner.getEphemeralMessage().getMessage();
+        }
+        if (inner.hasDeviceSentMessage()
+                && inner.getDeviceSentMessage().hasMessage()) {
+            inner = inner.getDeviceSentMessage().getMessage();
+        }
+        if (!inner.getConversation().isBlank()) {
+            Wa.ContextInfo ctx = Wa.ContextInfo.newBuilder()
+                .setIsForwarded(true).setForwardingScore(1).build();
+            return Wa.Message.newBuilder().setExtendedTextMessage(
+                Wa.Message.ExtendedTextMessage.newBuilder()
+                    .setText(inner.getConversation()).setContextInfo(ctx))
+                .build();
+        }
+        Wa.Message.Builder out = inner.toBuilder();
+        boolean marked = false;
+        for (Descriptors.FieldDescriptor field
+                : inner.getDescriptorForType().getFields()) {
+            if (!inner.hasField(field)
+                    || field.getType() != Descriptors.FieldDescriptor.Type.MESSAGE
+                    || "messageContextInfo".equals(field.getName())) {
+                continue;
+            }
+            com.google.protobuf.Message sub =
+                (com.google.protobuf.Message) inner.getField(field);
+            Descriptors.FieldDescriptor ctxField =
+                sub.getDescriptorForType().findFieldByName("contextInfo");
+            if (ctxField == null) continue;
+            Wa.ContextInfo.Builder ctx = sub.hasField(ctxField)
+                ? ((Wa.ContextInfo) sub.getField(ctxField)).toBuilder()
+                : Wa.ContextInfo.newBuilder();
+            int score = ctx.hasForwardingScore() ? ctx.getForwardingScore() : 0;
+            ctx.setIsForwarded(true).setForwardingScore(score + 1);
+            ctx.clearStanzaId().clearParticipant().clearQuotedMessage()
+                .clearRemoteJid();
+            com.google.protobuf.Message.Builder subBuilder = sub.toBuilder();
+            subBuilder.setField(ctxField, ctx.build());
+            out.setField(field, subBuilder.build());
+            marked = true;
+        }
+        if (!marked) {
+            throw new IllegalArgumentException(
+                "message type cannot be forwarded with a forwarded label");
+        }
+        return out.build();
     }
 
     public static Wa.Message text(String text) {

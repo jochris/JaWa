@@ -1782,6 +1782,40 @@ public final class JaWaClient implements AutoCloseable {
         return sendMessage(chatJid, msg);
     }
 
+    public CompletableFuture<String> relayMessage(String chatJid, Wa.Message msg) {
+        if (msg == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalArgumentException("message is required"));
+        }
+        return sendMessage(chatJid, msg);
+    }
+
+    public CompletableFuture<String> forwardMessage(String chatJid, Wa.Message msg) {
+        try {
+            return sendMessage(chatJid, MessageEncoder.forwarded(msg));
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    public CompletableFuture<String> forwardMessage(String chatJid,
+                                                    MessageReceiver.Decoded source) {
+        if (source == null || source.message() == null) {
+            return CompletableFuture.failedFuture(
+                new IllegalArgumentException("source message is required"));
+        }
+        return forwardMessage(chatJid, source.message());
+    }
+
+    public CompletableFuture<List<String>> forwardMessage(
+            List<String> chatJids, MessageReceiver.Decoded source) {
+        List<CompletableFuture<String>> sent = new ArrayList<>();
+        for (String chatJid : chatJids) sent.add(forwardMessage(chatJid, source));
+        return CompletableFuture.allOf(sent.toArray(new CompletableFuture[0]))
+            .thenApply(ignored -> sent.stream()
+                .map(CompletableFuture::join).toList());
+    }
+
     public CompletableFuture<String> sendText(String chatJid, String text) {
         return sendMessage(chatJid, MessageEncoder.text(text));
     }
