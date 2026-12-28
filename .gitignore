@@ -19,5 +19,4 @@ auth/
 *.session
 *.creds
 
-docs/
 dependency-reduced-pom.xml
