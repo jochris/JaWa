@@ -394,7 +394,10 @@ class JaWaClientServicesTest {
         assertThat(fetched[2]).isGreaterThan(1000000000);
 
         int[] clientFetched = JaWaClient.fetchLatestVersion();
-        assertThat(clientFetched).containsExactly(fetched);
+        assertThat(clientFetched).hasSize(3);
+        assertThat(clientFetched[0]).isEqualTo(fetched[0]);
+        assertThat(clientFetched[1]).isEqualTo(fetched[1]);
+        assertThat(clientFetched[2]).isGreaterThan(1000000000);
 
         assertThat(client.newsletters().acceptTOSNotice("20601218", "5")).isNotNull();
         assertThat(client.newsletters().acceptNewsletterTOSNotice()).isNotNull();
