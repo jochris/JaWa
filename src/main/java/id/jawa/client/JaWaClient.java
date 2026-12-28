@@ -2747,6 +2747,22 @@ public final class JaWaClient implements AutoCloseable {
             : sendDmMessage(chatJid, msg);
     }
 
+    public CompletableFuture<String> sendLiveLocation(
+            String chatJid, MessageEncoder.LiveLocation location) {
+        try {
+            return sendMessage(chatJid, MessageEncoder.liveLocationMessage(location));
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+    }
+
+    public CompletableFuture<String> sendLiveLocation(
+            String chatJid, double latitude, double longitude, String caption,
+            long sequenceNumber) {
+        return sendLiveLocation(chatJid, new MessageEncoder.LiveLocation(
+            latitude, longitude, caption, sequenceNumber));
+    }
+
     public CompletableFuture<String> sendContact(
             String chatJid, String displayName, String vcard) {
         Wa.Message msg = MessageEncoder.contactMessage(displayName, vcard);

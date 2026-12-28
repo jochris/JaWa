@@ -2115,6 +2115,11 @@ Catalog writes use the same Facebook GraphQL mutations as WhatsApp Web, with the
 Prices use the wire form, thousandths of the currency unit. `originCountryCode` may be null for country-origin-exempt products.
 
 
+### 43. Live Location
+
+`sendLiveLocation(chatJid, new MessageEncoder.LiveLocation(lat, lng, caption, sequence))` sends a live location update. Send further updates with a higher `sequenceNumber`; the full record also carries accuracy, speed, heading, time offset, and a JPEG thumbnail.
+
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.

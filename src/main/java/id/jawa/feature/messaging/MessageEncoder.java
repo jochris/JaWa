@@ -147,6 +147,49 @@ public final class MessageEncoder {
         return Wa.Message.newBuilder().setLocationMessage(b.build()).build();
     }
 
+    public record LiveLocation(double latitude, double longitude,
+                               int accuracyInMeters, float speedInMps,
+                               int headingDegrees, String caption,
+                               long sequenceNumber, int timeOffsetSeconds,
+                               byte[] jpegThumbnail) {
+        public LiveLocation(double latitude, double longitude, String caption,
+                            long sequenceNumber) {
+            this(latitude, longitude, 0, 0f, 0, caption, sequenceNumber, 0, null);
+        }
+    }
+
+    public static Wa.Message liveLocationMessage(LiveLocation location) {
+        if (location == null
+                || location.latitude() < -90 || location.latitude() > 90
+                || location.longitude() < -180 || location.longitude() > 180) {
+            throw new IllegalArgumentException("valid coordinates are required");
+        }
+        Wa.Message.LiveLocationMessage.Builder builder =
+            Wa.Message.LiveLocationMessage.newBuilder()
+                .setDegreesLatitude(location.latitude())
+                .setDegreesLongitude(location.longitude())
+                .setSequenceNumber(location.sequenceNumber());
+        if (location.accuracyInMeters() > 0) {
+            builder.setAccuracyInMeters(location.accuracyInMeters());
+        }
+        if (location.speedInMps() > 0) builder.setSpeedInMps(location.speedInMps());
+        if (location.headingDegrees() > 0) {
+            builder.setDegreesClockwiseFromMagneticNorth(
+                location.headingDegrees() % 360);
+        }
+        if (location.caption() != null && !location.caption().isBlank()) {
+            builder.setCaption(location.caption());
+        }
+        if (location.timeOffsetSeconds() > 0) {
+            builder.setTimeOffset(location.timeOffsetSeconds());
+        }
+        if (location.jpegThumbnail() != null
+                && location.jpegThumbnail().length > 0) {
+            builder.setJpegThumbnail(ByteString.copyFrom(location.jpegThumbnail()));
+        }
+        return Wa.Message.newBuilder().setLiveLocationMessage(builder.build()).build();
+    }
+
     public static Wa.Message contactMessage(String displayName, String vcard) {
         Wa.Message.ContactMessage contact = Wa.Message.ContactMessage.newBuilder()
             .setDisplayName(displayName == null ? "" : displayName)

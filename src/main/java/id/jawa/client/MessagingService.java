@@ -428,6 +428,18 @@ public final class MessagingService {
         return client.downloadHistorySync(notification);
     }
 
+    public CompletableFuture<String> sendLiveLocation(
+            String chatJid, MessageEncoder.LiveLocation location) {
+        return client.sendLiveLocation(chatJid, location);
+    }
+
+    public CompletableFuture<String> sendLiveLocation(
+            String chatJid, double latitude, double longitude, String caption,
+            long sequenceNumber) {
+        return client.sendLiveLocation(
+            chatJid, latitude, longitude, caption, sequenceNumber);
+    }
+
     /**
      * Sends a contact vCard message.
      *
