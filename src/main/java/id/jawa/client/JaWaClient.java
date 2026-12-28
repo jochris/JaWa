@@ -1795,7 +1795,7 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String> sendMessage(
             MessageReceiver.Decoded target, Wa.Message msg) {
-        String chatJid = target.groupJid() != null ? target.groupJid() : target.senderJid();
+        String chatJid = target.chatJid();
         if (!chatJid.endsWith("@g.us")) {
             Jid j = Jid.parse(chatJid);
             if (j != null) {
@@ -3851,7 +3851,7 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String> sendReaction(
             MessageReceiver.Decoded target, String emoji) {
-        String chatJid = target.groupJid() != null ? target.groupJid() : target.senderJid();
+        String chatJid = target.chatJid();
         if (!chatJid.endsWith("@g.us")) {
             Jid j = Jid.parse(chatJid);
             if (j != null) chatJid = j.user() + "@" + j.server();
@@ -3879,7 +3879,7 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String> sendReply(
             MessageReceiver.Decoded target, String text) {
-        String chatJid = target.groupJid() != null ? target.groupJid() : target.senderJid();
+        String chatJid = target.chatJid();
         if (!chatJid.endsWith("@g.us")) {
             Jid j = Jid.parse(chatJid);
             if (j != null) chatJid = j.user() + "@" + j.server();
@@ -4049,7 +4049,7 @@ public final class JaWaClient implements AutoCloseable {
 
     public CompletableFuture<String> sendEdit(
             MessageReceiver.Decoded target, String newText) {
-        String chatJid = target.groupJid() != null ? target.groupJid() : target.senderJid();
+        String chatJid = target.chatJid();
         if (!chatJid.endsWith("@g.us")) {
             Jid j = Jid.parse(chatJid);
             if (j != null) chatJid = j.user() + "@" + j.server();
@@ -4604,7 +4604,7 @@ public final class JaWaClient implements AutoCloseable {
             return deleteGroupStatus(target.groupJid(), target.msgId(),
                 target.senderJid(), own);
         }
-        String chatJid = target.groupJid() != null ? target.groupJid() : target.senderJid();
+        String chatJid = target.chatJid();
         if (!chatJid.endsWith("@g.us")) {
             Jid j = Jid.parse(chatJid);
             if (j != null) chatJid = j.user() + "@" + j.server();
@@ -5714,7 +5714,7 @@ public final class JaWaClient implements AutoCloseable {
             if (decoded.message().hasProtocolMessage()) {
                 var proto = decoded.message().getProtocolMessage();
                 if (proto.getType() == Wa.Message.ProtocolMessage.Type.EPHEMERAL_SETTING) {
-                    String chat = decoded.groupJid() != null ? decoded.groupJid() : decoded.senderJid();
+                    String chat = decoded.chatJid();
                     int exp = proto.getEphemeralExpiration();
                     if (chat != null) {
                         setChatEphemeralTimer(chat, exp);
@@ -5723,7 +5723,7 @@ public final class JaWaClient implements AutoCloseable {
             } else {
                 int exp = extractExpiration(decoded.message());
                 if (exp > 0) {
-                    String chat = decoded.groupJid() != null ? decoded.groupJid() : decoded.senderJid();
+                    String chat = decoded.chatJid();
                     if (chat != null) {
                         setChatEphemeralTimer(chat, exp);
                     }
@@ -6477,7 +6477,7 @@ public final class JaWaClient implements AutoCloseable {
     }
 
     public void sendPlayedReceipt(MessageReceiver.Decoded target) {
-        String chatJid = target.groupJid() != null ? target.groupJid() : target.senderJid();
+        String chatJid = target.chatJid();
         String senderJid = target.groupJid() != null ? target.senderJid() : null;
         sendPlayedReceipt(chatJid, target.msgId(), senderJid);
     }

@@ -778,7 +778,7 @@ public final class MessagingService {
      * @return CompletableFuture resolving to server BinaryNode response
      */
     public CompletableFuture<BinaryNode> starMessage(MessageReceiver.Decoded target, boolean star) {
-        String chatJid = target.groupJid() != null ? target.groupJid() : target.senderJid();
+        String chatJid = target.chatJid();
         return client.starMessage(chatJid, target.msgId(), star);
     }
 
