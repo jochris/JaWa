@@ -210,8 +210,27 @@ final class GroupOps {
         });
     }
 
+    static List<String> normalizeCreateParticipants(
+            List<String> participantBareJids, List<String> ownJids) {
+        LinkedHashSet<String> own = new LinkedHashSet<>();
+        for (String ownJid : ownJids) {
+            Jid parsed = Jid.parse(ownJid);
+            if (parsed != null) own.add(parsed.user() + "@" + parsed.server());
+        }
+        LinkedHashSet<String> normalized = new LinkedHashSet<>();
+        for (String participant : participantBareJids) {
+            Jid parsed = Jid.parse(participant);
+            if (parsed == null) continue;
+            String bare = parsed.user() + "@" + parsed.server();
+            if (!own.contains(bare)) normalized.add(bare);
+        }
+        return List.copyOf(normalized);
+    }
+
     public CompletableFuture<String> createGroup(
             String name, List<String> participantBareJids) {
+        participantBareJids = normalizeCreateParticipants(
+            participantBareJids, c.identityOps.ownJids());
         String iqId = c.connectionOps.newIqId();
         String createKey = c.connectionOps.newIqId().toUpperCase();
         BinaryNode iq = GroupAction.buildCreate(
