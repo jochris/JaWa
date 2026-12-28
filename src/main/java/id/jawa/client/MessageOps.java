@@ -475,9 +475,15 @@ final class MessageOps {
                 boolean isTarget = targetJidObj != null && base.user().equals(targetJidObj.user());
                 Jid wireBase = base;
                 Jid encBase = base;
+                Jid ownWire = ownWireBase(base, ownBareJid, finalRoutingJid,
+                    c.creds.meJid, c.creds.meLid);
                 if (isTarget && finalEncryptionLid != null && pnBase != null && lidBase != null) {
                     wireBase = pnBase;
                     encBase = lidBase;
+                } else if (ownWire != null) {
+                    wireBase = ownWire;
+                    Jid ownLid = Jid.parse(c.creds.meLid);
+                    if (ownLid != null) encBase = ownLid;
                 } else if (Jid.SERVER_WHATSAPP.equals(base.server())) {
                     String mappedLid = c.identityManager.lidForPn(entry.getKey()).orElse(null);
                     Jid parsedLid = Jid.parse(mappedLid);
@@ -536,6 +542,22 @@ final class MessageOps {
                 }
             });
         });
+    }
+
+    static Jid ownWireBase(Jid base, String ownBareJid, String routingJid,
+                           String meJid, String meLid) {
+        if (base == null || ownBareJid == null || routingJid == null) return null;
+        Jid own = Jid.parse(ownBareJid);
+        Jid routing = Jid.parse(routingJid);
+        if (own == null || routing == null) return null;
+        if (!base.user().equals(own.user()) || !base.server().equals(own.server())) {
+            return null;
+        }
+        if (routing.server().equals(base.server())) return base;
+        Jid mapped = Jid.SERVER_WHATSAPP.equals(routing.server())
+            ? Jid.parse(meJid) : Jid.parse(meLid);
+        return mapped != null && routing.server().equals(mapped.server())
+            ? Jid.of(mapped.user(), routing.server()) : base;
     }
 
     public CompletableFuture<String> sendReaction(

@@ -53,7 +53,6 @@ public final class SessionBootstrap {
                             fb.kyberPreKeySignature()));
                     ok.add(PqxdhSession.addressFor(fb.address()));
                     LOG.debug("PQXDH session installed for {}", fb.address());
-                    continue;
                 }
                 if (creds != null && Jid.SERVER_LID.equals(fb.address().server())
                         && store.containsSession(addr)) {

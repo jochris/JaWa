@@ -12,6 +12,9 @@ import id.jawa.protocol.codec.BinaryNode;
 import id.jawa.protocol.crypto.Curve25519;
 import id.jawa.protocol.crypto.KeyPair25519;
 import org.junit.jupiter.api.Test;
+import org.whispersystems.libsignal.IdentityKey;
+import org.whispersystems.libsignal.ecc.Curve;
+import org.whispersystems.libsignal.state.PreKeyBundle;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.charset.StandardCharsets;
@@ -218,5 +221,30 @@ class PqxdhTest {
         assertThat(decoded.withMessage(message, "halo dari pq", 1700000000L).pq())
             .isTrue();
         assertThat(decoded.withAddon(null).pq()).isTrue();
+    }
+
+    @Test
+    void installAllKeepsClassicBesidePq(@TempDir Path dir) throws Exception {
+        Party alice = party(dir, "111");
+        Party bob = party(dir, "222");
+        KeyPair25519 oneTime = Curve25519.generateKeyPair();
+        KyberPreKey kyber = bob.kyber().oneTimeKeys().get(0);
+        PreKeyBundle bundle = new PreKeyBundle(
+            bob.creds().registrationId, bob.jid().device(), 77,
+            Curve.decodePoint(Curve25519.prependType(oneTime.publicKey()), 0),
+            bob.creds().signedPreKey.keyId(),
+            Curve.decodePoint(Curve25519.prependType(
+                bob.creds().signedPreKey.keyPair().publicKey()), 0),
+            bob.creds().signedPreKey.signature(),
+            new IdentityKey(Curve.decodePoint(Curve25519.prependType(
+                bob.creds().signedIdentityKey.publicKey()), 0)));
+        JaWaProtocolStore store = new JaWaProtocolStore(alice.creds(), alice.sessions());
+        var installed = SessionBootstrap.installAll(store, alice.creds(), List.of(
+            new PreKeyBundleFetcher.FetchedBundle(bob.jid(), bundle,
+                kyber.keyId(), kyber.publicKey(), kyber.signature())));
+        assertThat(installed).hasSize(2);
+        assertThat(PqxdhSession.hasSession(alice.sessions(), bob.jid())).isTrue();
+        assertThat(store.containsSession(SessionBootstrap.addressFor(bob.jid())))
+            .isTrue();
     }
 }
