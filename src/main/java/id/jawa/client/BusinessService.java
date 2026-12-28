@@ -7,6 +7,7 @@ import id.jawa.domain.model.CatalogProduct;
 import id.jawa.feature.business.AutomatedMessages;
 import id.jawa.feature.business.BusinessAgents;
 import id.jawa.feature.business.BusinessStanzas;
+import id.jawa.feature.business.CatalogWrite;
 import id.jawa.feature.payment.PaymentMessages;
 import id.jawa.protocol.codec.BinaryNode;
 import id.jawa.proto.Wa;
@@ -49,6 +50,64 @@ public final class BusinessService {
     public CompletableFuture<CatalogCollection> getCollection(
             String jid, String collectionId, int limit, String cursor) {
         return client.getCatalogCollection(jid, collectionId, limit, cursor);
+    }
+
+    public CompletableFuture<CatalogProduct> createProduct(
+            CatalogWrite.ProductInput input) {
+        return client.createProduct(input);
+    }
+
+    public CompletableFuture<CatalogProduct> updateProduct(
+            String productId, CatalogWrite.ProductInput input) {
+        return client.updateProduct(productId, input);
+    }
+
+    public CompletableFuture<Integer> deleteProducts(List<String> productIds) {
+        return client.deleteProducts(productIds);
+    }
+
+    public CompletableFuture<CatalogWrite.CollectionResult> createCollection(
+            String name, List<String> productIds) {
+        return client.createCollection(name, productIds);
+    }
+
+    public CompletableFuture<CatalogWrite.CollectionResult> updateCollection(
+            String collectionId, String name, List<String> add,
+            List<String> remove) {
+        return client.updateCollection(collectionId, name, add, remove);
+    }
+
+    public CompletableFuture<Void> deleteCollections(List<String> collectionIds) {
+        return client.deleteCollections(collectionIds);
+    }
+
+    public CompletableFuture<Void> reorderCollections(
+            List<CatalogWrite.CollectionMove> moves) {
+        return client.reorderCollections(moves);
+    }
+
+    public CompletableFuture<Void> setProductVisibility(
+            String productId, boolean visible) {
+        return client.setProductVisibility(productId, visible);
+    }
+
+    public CompletableFuture<Boolean> setCartEnabled(boolean enabled) {
+        return client.setCartEnabled(enabled);
+    }
+
+    public CompletableFuture<String> sendProductMessage(
+            String chatJid, CatalogProduct product, String businessOwnerJid,
+            String body, String footer) {
+        return client.sendProductMessage(
+            chatJid, product, businessOwnerJid, body, footer);
+    }
+
+    public CompletableFuture<String> sendProductMessage(
+            String chatJid, String productId, String title, String description,
+            String currency, long price1000, String businessOwnerJid,
+            String body, String footer) {
+        return client.sendProductMessage(chatJid, productId, title, description,
+            currency, price1000, businessOwnerJid, body, footer);
     }
 
     /** Fetches a business profile. */

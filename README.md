@@ -2097,6 +2097,24 @@ Incoming pin and keep actions also arrive as `onMessageUpdate` typed events.
 Recipients may be bare numbers, PN JIDs, or LID JIDs, but one send must resolve to a single addressing mode. A null list JID on send generates a fresh timestamp list JID.
 
 
+### 42. Catalog Write and Product Messages
+
+Catalog writes use the same Facebook GraphQL mutations as WhatsApp Web, with the business ad account token fetched through the silent nonce flow. The linked account must be a WhatsApp Business account.
+
+| API | Behavior |
+| --- | --- |
+| `createProduct(input)` | Adds a product, uploading `imageBytes` to the product image endpoint first |
+| `updateProduct(productId, input)` | Replaces a product |
+| `deleteProducts(productIds)` | Deletes products, returns the deleted count |
+| `createCollection(name, productIds)` / `updateCollection(id, name, add, remove)` | Creates or edits a collection |
+| `deleteCollections(ids)` / `reorderCollections(moves)` | Deletes or reorders collections |
+| `setProductVisibility(productId, visible)` | Hides or shows one product |
+| `setCartEnabled(enabled)` | Toggles the catalog cart |
+| `sendProductMessage(chatJid, product, ownerJid, body, footer)` | Sends a catalog product card |
+
+Prices use the wire form, thousandths of the currency unit. `originCountryCode` may be null for country-origin-exempt products.
+
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.

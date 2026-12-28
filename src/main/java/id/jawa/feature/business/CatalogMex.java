@@ -15,8 +15,8 @@ import java.util.Map;
  * Catalog reads moved from the legacy {@code w:biz:catalog} IQ (which the
  * server stopped answering) to the MEX queries WhatsApp Web uses; the
  * catalog owner is addressed by LID when known. Doc IDs rotate with WA Web
- * bundles, so they are constants to refresh, not stable API. Product
- * create/update/delete has no WA Web MEX equivalent and is not offered.
+ * bundles, so they are constants to refresh, not stable API. Catalog writes
+ * live in {@link CatalogWrite} and go to Facebook GraphQL like WA Web.
  * Prices stay in the wire form: thousandths of the currency unit.
  */
 public final class CatalogMex {

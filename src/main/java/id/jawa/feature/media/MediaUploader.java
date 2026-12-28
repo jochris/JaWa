@@ -193,6 +193,61 @@ public final class MediaUploader {
     }
 
 
+    public static Result uploadProductCatalogImage(MediaConn mediaConn, byte[] bytes)
+            throws IOException, InterruptedException {
+        if (mediaConn == null || mediaConn.hosts().isEmpty()) {
+            throw new IllegalStateException("mediaConn has no hosts");
+        }
+        if (bytes == null || bytes.length == 0) {
+            throw new IllegalArgumentException("product image is required");
+        }
+        byte[] fileSha256 = id.jawa.protocol.crypto.Sha256.hash(bytes);
+        String token = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(fileSha256);
+        String tokenForPath = URLEncoder.encode(token, StandardCharsets.UTF_8);
+        String authForQuery = URLEncoder.encode(mediaConn.auth(), StandardCharsets.UTF_8);
+        HttpResponse<String> resp = null;
+        IOException lastError = null;
+        for (String host : mediaConn.hosts()) {
+            URI uri = URI.create("https://" + host + "/product/image/"
+                + tokenForPath + "?auth=" + authForQuery
+                + "&token=" + tokenForPath);
+            HttpRequest req = HttpRequest.newBuilder(uri)
+                .header("Origin", "https://web.whatsapp.com")
+                .header("Referer", "https://web.whatsapp.com/")
+                .header("Content-Type", "image/jpeg")
+                .timeout(Duration.ofMinutes(2))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
+                .build();
+            try {
+                resp = HTTP.send(req,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (resp.statusCode() >= 200 && resp.statusCode() < 300) break;
+                lastError = new IOException("product image upload failed: HTTP "
+                    + resp.statusCode() + ": " + resp.body());
+                resp = null;
+            } catch (IOException e) {
+                lastError = e;
+            }
+        }
+        if (resp == null) {
+            throw lastError != null ? lastError
+                : new IOException("product image upload failed on all hosts");
+        }
+        String url = extractJsonString(resp.body(), "url");
+        String directPath = extractJsonString(resp.body(), "direct_path");
+        if (url == null && directPath != null) {
+            url = "https://mmg.whatsapp.net" + directPath;
+        }
+        if (url == null) {
+            throw new IOException(
+                "product image upload response missing url/direct_path: "
+                    + resp.body());
+        }
+        return new Result(url, directPath, extractJsonString(resp.body(), "handle"),
+            null, null, fileSha256, bytes.length, null);
+    }
+
     public static BusinessStanzas.CoverPhotoUpload uploadBizCoverPhoto(
             MediaConn mediaConn, byte[] imageBytes)
             throws IOException, InterruptedException {
