@@ -166,7 +166,9 @@
                 <configuration>
                     <source>${maven.compiler.source}</source>
                     <target>${maven.compiler.target}</target>
+                    <debug>false</debug>
                     <compilerArgs>
+                        <arg>-g:none</arg>
                         <arg>-Xlint:all</arg>
                         <arg>-Xlint:-serial</arg>
                         <arg>-Xlint:-processing</arg>
@@ -230,6 +232,17 @@
                         </configuration>
                     </execution>
                 </executions>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.5.0</version>
+                <configuration>
+                    <excludes>
+                        <exclude>wa.proto</exclude>
+                    </excludes>
+                </configuration>
             </plugin>
 
             <!-- Source jar plugin -->
