@@ -35,6 +35,7 @@ public final class FrameSocket implements AutoCloseable {
     private final byte[] readBuf = new byte[WaConstants.FRAME_MAX_SIZE];
     private int readBufLen = 0;
     private final String wsUrl;
+    private final ProxyConfig proxy;
     private WebSocket ws;
 
     /**
@@ -44,10 +45,15 @@ public final class FrameSocket implements AutoCloseable {
      * @param wsUrl target WebSocket endpoint URL
      */
     public FrameSocket(byte[] routingInfo, String wsUrl) {
+        this(routingInfo, wsUrl, null);
+    }
+
+    public FrameSocket(byte[] routingInfo, String wsUrl, ProxyConfig proxy) {
         this.introHeader = (routingInfo == null || routingInfo.length == 0)
             ? WaConstants.WA_HEADER
             : buildRoutedHeader(routingInfo);
         this.wsUrl = (wsUrl == null || wsUrl.isBlank()) ? WaConstants.WS_URL : wsUrl;
+        this.proxy = proxy;
     }
 
     public FrameSocket(byte[] routingInfo) {
@@ -62,10 +68,26 @@ public final class FrameSocket implements AutoCloseable {
         return wsUrl;
     }
 
+    public ProxyConfig proxy() {
+        return proxy;
+    }
+
     public void connect() throws IOException, WebSocketException {
         if (ws != null) throw new IllegalStateException("already connected");
-        ws = new WebSocketFactory()
-                .setConnectionTimeout(15_000)
+        WebSocketFactory factory = new WebSocketFactory()
+                .setConnectionTimeout(15_000);
+        if (proxy != null && proxy.type() == ProxyConfig.Type.HTTP) {
+            factory.getProxySettings()
+                .setHost(proxy.host())
+                .setPort(proxy.port());
+            if (proxy.hasCredentials()) {
+                factory.getProxySettings().setCredentials(
+                    proxy.username(), proxy.password());
+            }
+        } else if (proxy != null) {
+            factory.setSSLSocketFactory(proxy.socksSslSocketFactory());
+        }
+        ws = factory
                 .createSocket(wsUrl)
                 .addHeader("Origin", WaConstants.ORIGIN)
                 .addListener(new Adapter());

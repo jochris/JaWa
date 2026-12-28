@@ -114,6 +114,7 @@ import id.jawa.protocol.codec.BinaryNode;
 import id.jawa.protocol.connection.FrameSocket;
 import id.jawa.protocol.connection.NoiseHandshake;
 import id.jawa.protocol.connection.NoiseTransport;
+import id.jawa.protocol.connection.ProxyConfig;
 import id.jawa.protocol.crypto.AesGcm;
 import id.jawa.protocol.crypto.Bytes;
 import id.jawa.protocol.crypto.Curve25519;
@@ -478,6 +479,7 @@ public final class JaWaClient implements AutoCloseable {
     private final ConcurrentHashMap<String, Integer>
         chatEphemeralTimers = new ConcurrentHashMap<>();
     private String wsUrl = WaConstants.WS_URL;
+    private ProxyConfig proxy;
 
     private static final long[] RECONNECT_BACKOFF_MS = {2_000, 4_000, 8_000, 16_000, 30_000, 60_000};
 
@@ -1191,6 +1193,18 @@ public final class JaWaClient implements AutoCloseable {
      */
     public String wsUrl() { return wsUrl; }
 
+    public JaWaClient proxy(ProxyConfig proxy) {
+        this.proxy = proxy;
+        return this;
+    }
+
+    public JaWaClient proxy(String proxyUrl) {
+        this.proxy = ProxyConfig.parse(proxyUrl);
+        return this;
+    }
+
+    public ProxyConfig proxy() { return proxy; }
+
     /**
      * Accesses the messaging service namespace for sending text, media, interactive elements, reactions, and receipts.
      *
@@ -1284,7 +1298,7 @@ public final class JaWaClient implements AutoCloseable {
             LOG.info("Found paired creds: login mode (jid={})", creds.meJid);
         }
 
-        frame = new FrameSocket(null, wsUrl);
+        frame = new FrameSocket(null, wsUrl, proxy);
         frame.connect();
 
         KeyPair25519 ephemeral = Curve25519.generateKeyPair();

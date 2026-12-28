@@ -2139,6 +2139,20 @@ Prices use the wire form, thousandths of the currency unit. `originCountryCode` 
 `sendSticker(chatJid, webpBytes, animated, new MediaMessages.StickerMetadata(packId, packName, publisher, emojis))` embeds pack metadata into the WebP EXIF chunk before upload. `MediaMessages.withStickerMetadata` and `stickerMetadataOf` expose the same transform for local files. The sticker must use the extended VP8X WebP format.
 
 
+### 47. Connection Proxy
+
+Set a proxy before `connect()` for the WhatsApp WebSocket connection:
+
+| API | Behavior |
+| --- | --- |
+| `client.proxy("http://user:pass@host:3128")` | HTTP CONNECT proxy |
+| `client.proxy("socks5://host:1080")` | SOCKS5 proxy with TLS layered over the tunnel |
+| `client.proxy(ProxyConfig.http(host, port))` | Same, typed |
+| `client.proxy((ProxyConfig) null)` | Direct connection |
+
+Media uploads and catalog GraphQL calls use their own HTTPS clients and do not follow this proxy yet.
+
+
 ## 📄 License
 
 This project is licensed under the terms of the **GNU General Public License v3.0** (GPL-3.0-or-later). See [LICENSE](LICENSE) for details.
