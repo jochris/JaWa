@@ -49,6 +49,18 @@ final class RetryOps {
         this.c = c;
     }
 
+    static final long RETRY_COUNTER_TTL_MS = 3_600_000L;
+
+    Object retryLock(String key) {
+        return c.retryLocks[Math.floorMod(key.hashCode(), c.retryLocks.length)];
+    }
+
+    void pruneRetryCounters(java.util.concurrent.ConcurrentMap<String, JaWaClient.RetryCounter> map,
+                            long now) {
+        if (map.size() <= 4096) return;
+        map.entrySet().removeIf(e -> now - e.getValue().lastSeenMillis() > RETRY_COUNTER_TTL_MS);
+    }
+
     void captureAppStateKeysFrom(MessageReceiver.Decoded decoded) {
         if (c.appStateKeyStorage == null || decoded.message() == null) return;
         if (!decoded.message().hasProtocolMessage()) return;
@@ -343,14 +355,21 @@ final class RetryOps {
         String from = message.attr("from");
         if (id == null || from == null || c.creds == null) return;
 
-        int retryCount = c.messageRetries.merge(id, 1, Integer::sum);
         BinaryNode enc = message.child("enc");
         int countInMessage = enc == null ? 0
             : RetryManager.parseInt(enc.attr("count"), 0);
-        if (retryCount == 1 && countInMessage > 0) {
-            retryCount = countInMessage + 1;
-            c.messageRetries.put(id, retryCount);
-        }
+        String retryKey = from + "\n" + message.attr("participant", "") + "\n" + id;
+        long now = System.currentTimeMillis();
+        pruneRetryCounters(c.messageRetries, now);
+        int[] retryCountBox = new int[1];
+        c.messageRetries.compute(retryKey, (key, old) -> {
+            int base = old == null || now - old.lastSeenMillis() > RETRY_COUNTER_TTL_MS
+                ? Math.max(0, countInMessage) : old.count();
+            int next = Math.min(JaWaClient.MAX_RETRY_COUNT + 1, base + 1);
+            retryCountBox[0] = next;
+            return new JaWaClient.RetryCounter(next, next, now);
+        });
+        int retryCount = retryCountBox[0];
         if (retryCount > JaWaClient.MAX_RETRY_COUNT) {
             JaWaClient.LOG.warn("Giving up retry-receipt for id={} (count={} > {})", id, retryCount, JaWaClient.MAX_RETRY_COUNT);
             return;
@@ -636,12 +655,30 @@ final class RetryOps {
 
     void handleRetryRequest(BinaryNode receipt,
                                     RetryManager.RetryRequest request) {
-        String counterKey = request.requesterJid() + "\n" + request.msgId();
-        int internalCount = c.incomingRetryCounters.merge(counterKey, 1, Integer::sum);
-        if (internalCount > c.maxIncomingRetryRequests) {
-            JaWaClient.LOG.warn("Dropping retry request from {} for {}: internal counter {}",
-                request.requesterJid(), request.msgId(), internalCount);
-            return;
+        String counterKey = request.chatJid() + "\n" + request.requesterJid()
+            + "\n" + request.msgId();
+        synchronized (retryLock(counterKey)) {
+            handleRetryRequestLocked(receipt, request, counterKey);
+        }
+    }
+
+    void handleRetryRequestLocked(BinaryNode receipt,
+                                    RetryManager.RetryRequest request,
+                                    String counterKey) {
+        long now = System.currentTimeMillis();
+        pruneRetryCounters(c.incomingRetryCounters, now);
+        JaWaClient.RetryCounter existing = c.incomingRetryCounters.get(counterKey);
+        if (existing != null && now - existing.lastSeenMillis() <= RETRY_COUNTER_TTL_MS) {
+            if (request.count() > 0 && request.count() <= existing.lastHandledCount()) {
+                JaWaClient.LOG.debug("Dropping duplicate retry request from {} for {} count {}",
+                    request.requesterJid(), request.msgId(), request.count());
+                return;
+            }
+            if (existing.count() >= c.maxIncomingRetryRequests) {
+                JaWaClient.LOG.warn("Dropping retry request from {} for {}: internal counter {}",
+                    request.requesterJid(), request.msgId(), existing.count());
+                return;
+            }
         }
         Wa.Message original = c.sentMessageCache.get(request.chatJid(), request.msgId())
             .map(SentMessageCache.Entry::message)
@@ -659,6 +696,12 @@ final class RetryOps {
                 request.msgId(), request.chatJid());
             return;
         }
+        int base = existing == null || now - existing.lastSeenMillis() > RETRY_COUNTER_TTL_MS
+            ? 0 : existing.count();
+        c.incomingRetryCounters.put(counterKey, new JaWaClient.RetryCounter(
+            Math.min(c.maxIncomingRetryRequests, base + 1),
+            Math.max(request.count(), existing == null ? 0 : existing.lastHandledCount()),
+            now));
 
         Wa.Message plaintext = original;
         if (request.group()) {

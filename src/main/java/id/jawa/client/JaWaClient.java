@@ -464,8 +464,16 @@ public final class JaWaClient implements AutoCloseable {
     final RetryManager.PendingSenderKeyMessages pendingSenderKeyMessages =
         new RetryManager.PendingSenderKeyMessages();
 
-    final ConcurrentMap<String, Integer> incomingRetryCounters =
+    record RetryCounter(int count, int lastHandledCount, long lastSeenMillis) {}
+
+    final ConcurrentMap<String, RetryCounter> incomingRetryCounters =
         new ConcurrentHashMap<>();
+
+    final Object[] retryLocks = new Object[64];
+
+    {
+        for (int i = 0; i < retryLocks.length; i++) retryLocks[i] = new Object();
+    }
 
     final ConcurrentMap<String, String> scheduledRevealKeyIds =
         new ConcurrentHashMap<>();
@@ -1832,7 +1840,7 @@ public final class JaWaClient implements AutoCloseable {
     public void send(BinaryNode node) { messageOps.send(node); }
 
 
-    final ConcurrentMap<String, Integer> messageRetries
+    final ConcurrentMap<String, RetryCounter> messageRetries
         = new ConcurrentHashMap<>();
 
     static final int MAX_RETRY_COUNT = 5;
