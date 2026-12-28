@@ -32,7 +32,7 @@ public final class FrameSocket implements AutoCloseable {
     private final AtomicBoolean introSent = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final byte[] introHeader;
-    private final byte[] readBuf = new byte[WaConstants.FRAME_MAX_SIZE];
+    private byte[] readBuf = new byte[8192];
     private int readBufLen = 0;
     private final String wsUrl;
     private final ProxyConfig proxy;
@@ -164,10 +164,13 @@ public final class FrameSocket implements AutoCloseable {
         }
     }
 
-    private synchronized void appendAndDispatch(byte[] chunk) {
+    synchronized void appendAndDispatch(byte[] chunk) {
         if (readBufLen + chunk.length > readBuf.length) {
-
-            throw new IllegalStateException("read buffer overflow");
+            int needed = readBufLen + chunk.length;
+            int grown = Math.max(needed, readBuf.length * 2);
+            byte[] next = new byte[grown];
+            System.arraycopy(readBuf, 0, next, 0, readBufLen);
+            readBuf = next;
         }
         System.arraycopy(chunk, 0, readBuf, readBufLen, chunk.length);
         readBufLen += chunk.length;
@@ -178,6 +181,10 @@ public final class FrameSocket implements AutoCloseable {
             int len = ((readBuf[offset] & 0xFF) << 16)
                     | ((readBuf[offset + 1] & 0xFF) << 8)
                     |  (readBuf[offset + 2] & 0xFF);
+            if (len > WaConstants.FRAME_MAX_SIZE) {
+                close();
+                throw new IllegalStateException("frame too large: " + len);
+            }
             if (readBufLen - offset - 3 < len) break;
             byte[] frame = new byte[len];
             System.arraycopy(readBuf, offset + 3, frame, 0, len);

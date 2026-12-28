@@ -19,7 +19,15 @@ public record MediaConn(
 ) {
 
     public Instant expiry() {
-        return fetchedAt.plusSeconds(ttlSeconds);
+        int effective = authTtlSeconds > 0
+            ? Math.min(ttlSeconds, authTtlSeconds) : ttlSeconds;
+        long margin = Math.min(30L, Math.max(0L, effective / 10L));
+        return fetchedAt.plusSeconds(Math.max(0L, effective - margin));
+    }
+
+    public boolean usable() {
+        return auth != null && !auth.isBlank() && ttlSeconds > 0
+            && hosts != null && !hosts.isEmpty();
     }
 
     public boolean isExpired(Instant now) {
@@ -52,7 +60,8 @@ public record MediaConn(
             String hostname = child.attr("hostname");
             if (hostname != null) hosts.add(hostname);
         }
-        return new MediaConn(auth, ttl, authTtl, maxBuckets, hosts, Instant.now());
+        MediaConn conn = new MediaConn(auth, ttl, authTtl, maxBuckets, hosts, Instant.now());
+        return conn.usable() ? conn : null;
     }
 
     private static int parseInt(String s, int fallback) {

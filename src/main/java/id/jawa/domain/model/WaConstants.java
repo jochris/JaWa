@@ -25,7 +25,7 @@ public final class WaConstants {
 
     public static final byte[] NOISE_MODE = pad32("Noise_XX_25519_AESGCM_SHA256");
 
-    public static final int FRAME_MAX_SIZE = 1 << 24;
+    public static final int FRAME_MAX_SIZE = (1 << 24) - 1;
     public static final int FRAME_LENGTH_SIZE = 3;
 
     public static final int WA_CERT_SERIAL = 0;

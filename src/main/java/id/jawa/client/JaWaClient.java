@@ -1765,6 +1765,7 @@ public final class JaWaClient implements AutoCloseable {
     public CompletableFuture<String> sendRevoke( MessageReceiver.Decoded target) { return messageOps.sendRevoke(target); }
 
     volatile MediaConn mediaConnCache;
+    CompletableFuture<MediaConn> mediaConnInFlight;
 
     final Object mediaConnLock = new Object();
 

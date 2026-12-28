@@ -579,30 +579,48 @@ final class MediaOps {
     }
 
     public CompletableFuture<MediaConn> refreshMediaConn() {
+        CompletableFuture<MediaConn> pending;
         synchronized (c.mediaConnLock) {
             MediaConn cached = c.mediaConnCache;
-            if (cached != null && !cached.isExpired(Instant.now())) {
+            if (cached != null && cached.usable() && !cached.isExpired(Instant.now())) {
                 return CompletableFuture.completedFuture(cached);
             }
+            if (c.mediaConnInFlight != null) {
+                return c.mediaConnInFlight.thenApply(conn -> conn);
+            }
+            pending = new CompletableFuture<>();
+            c.mediaConnInFlight = pending;
         }
         String iqId = c.connectionOps.newIqId();
         BinaryNode iq = MediaConn.buildQuery(iqId);
-        JaWaClient.LOG.debug("Sent mediaConn IQ id={}", iqId);
-        return c.connectionOps.sendIqAsync(iq).thenApply(resp -> {
-            if ("error".equals(resp.attr("type"))) {
-                JaWaClient.LOG.warn("mediaConn IQ rejected: {}", resp);
-                throw new IllegalStateException("mediaConn IQ rejected");
-            }
-            MediaConn fresh = MediaConn.parseResponse(resp);
-            if (fresh == null) {
-                throw new IllegalStateException("malformed mediaConn response: " + resp);
-            }
+        try {
+            c.connectionOps.sendIqAsync(iq).whenComplete((resp, err) -> {
+                MediaConn fresh = null;
+                Throwable failure = err;
+                if (err == null) {
+                    if ("error".equals(resp.attr("type"))) {
+                        failure = new IllegalStateException("mediaConn IQ rejected");
+                    } else {
+                        fresh = MediaConn.parseResponse(resp);
+                        if (fresh == null) {
+                            failure = new IllegalStateException("malformed mediaConn response");
+                        }
+                    }
+                }
+                synchronized (c.mediaConnLock) {
+                    if (c.mediaConnInFlight == pending) c.mediaConnInFlight = null;
+                    if (fresh != null) c.mediaConnCache = fresh;
+                }
+                if (fresh != null) pending.complete(fresh);
+                else pending.completeExceptionally(failure);
+            });
+        } catch (RuntimeException e) {
             synchronized (c.mediaConnLock) {
-                c.mediaConnCache = fresh;
+                if (c.mediaConnInFlight == pending) c.mediaConnInFlight = null;
             }
-            JaWaClient.LOG.debug("Got mediaConn: {} host(s), ttl={}s", fresh.hosts().size(), fresh.ttlSeconds());
-            return fresh;
-        });
+            pending.completeExceptionally(e);
+        }
+        return pending.thenApply(conn -> conn);
     }
 
     void uploadPreKeys() {
