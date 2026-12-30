@@ -12,7 +12,7 @@ JaWa speaks the protocol directly: the WebSocket transport, the Noise handshake,
 
 Full documentation, guides, examples, and the complete API reference live at:
 
-**https://jawa-docs-jrevanaldi-gmailcoms-projects.vercel.app**
+**https://jawa.devs.surf**
 
 ## Installation
 
@@ -68,7 +68,7 @@ Once paired, sending a message is one call:
 client.messages().sendText(chatJid, "Hello from JaWa!");
 ```
 
-See the [documentation](https://jawa-docs-jrevanaldi-gmailcoms-projects.vercel.app) for pairing, messaging, media, groups, newsletters, business tools, events, and everything else.
+See the [documentation](https://jawa.devs.surf) for pairing, messaging, media, groups, newsletters, business tools, events, and everything else.
 
 ## License
 
