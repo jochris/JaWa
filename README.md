@@ -73,3 +73,5 @@ See the [documentation](https://jawa.devs.surf) for pairing, messaging, media, g
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+[![Powered by Devs.Surf](https://devs.surf/badges/powered-by.svg)](https://devs.surf)
