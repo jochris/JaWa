@@ -1,4 +1,4 @@
-# JaWa
+<h1 align="center"><img alt="JaWa" src="assets/logo.png" height="75" /></h1>
 
 [![build](https://github.com/jochris/JaWa/actions/workflows/build.yml/badge.svg)](https://github.com/jochris/JaWa/actions/workflows/build.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
