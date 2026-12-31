@@ -64,6 +64,7 @@ import id.jawa.feature.payment.PaymentMessages;
 import id.jawa.feature.media.MediaConn;
 import id.jawa.feature.media.MediaCrypto;
 import id.jawa.feature.media.MediaMessages;
+import id.jawa.feature.media.MediaDownloader;
 import id.jawa.feature.media.MediaUploader;
 import id.jawa.feature.messaging.BroadcastLists;
 import id.jawa.feature.messaging.GroupAction;
@@ -975,12 +976,13 @@ public final class JaWaClient implements AutoCloseable {
 
     public JaWaClient proxy(ProxyConfig proxy) {
         this.proxy = proxy;
+        MediaUploader.setProxy(proxy);
+        MediaDownloader.setProxy(proxy);
         return this;
     }
 
     public JaWaClient proxy(String proxyUrl) {
-        this.proxy = ProxyConfig.parse(proxyUrl);
-        return this;
+        return proxy(ProxyConfig.parse(proxyUrl));
     }
 
     public ProxyConfig proxy() { return proxy; }

@@ -18,6 +18,7 @@ import id.jawa.feature.media.MediaUploader;
 import id.jawa.feature.newsletter.NewsletterMex;
 import id.jawa.proto.Wa;
 import id.jawa.protocol.codec.BinaryNode;
+import id.jawa.protocol.connection.ProxyConfig;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -371,8 +372,8 @@ final class BusinessOps {
                 + ",\"doc_id\":" + NewsletterMex.jsonString(docId)
                 + ",\"variables\":{\"input\":" + input + "}"
                 + ",\"locale\":\"en_US\"}";
-            HttpClient http = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15)).build();
+            HttpClient http = ProxyConfig.httpClient(
+                c.proxy, Duration.ofSeconds(15));
             HttpRequest.Builder request = HttpRequest.newBuilder(
                     URI.create(CatalogWrite.FACEBOOK_GRAPHQL_ENDPOINT))
                 .header("Accept", "application/json")

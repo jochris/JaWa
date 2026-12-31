@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 import id.jawa.feature.business.BusinessStanzas;
+import id.jawa.protocol.connection.ProxyConfig;
 
 /**
  * Handles uploading encrypted media payloads to WhatsApp MMS CDN servers.
@@ -25,9 +26,22 @@ public final class MediaUploader {
 
     private static final Logger LOG = LoggerFactory.getLogger(MediaUploader.class);
 
-    private static final HttpClient HTTP = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(8))
-        .build();
+    private static volatile ProxyConfig proxy;
+    private static volatile HttpClient httpClient =
+        ProxyConfig.httpClient(null, Duration.ofSeconds(8));
+
+    public static void setProxy(ProxyConfig proxyConfig) {
+        proxy = proxyConfig;
+        httpClient = ProxyConfig.httpClient(proxyConfig, Duration.ofSeconds(8));
+    }
+
+    public static ProxyConfig proxy() {
+        return proxy;
+    }
+
+    private static HttpClient http() {
+        return httpClient;
+    }
 
     private static final Map<MediaCrypto.MediaType, String> MMS_TYPE = Map.of(
         MediaCrypto.MediaType.IMAGE,    "image",
@@ -107,7 +121,7 @@ public final class MediaUploader {
             LOG.debug("Uploading {} plaintext newsletter bytes to {} (kind={})",
                 bytes.length, host, mediaKind);
             try {
-                resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                resp = http().send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 if (resp.statusCode() >= 200 && resp.statusCode() < 300) break;
                 lastError = new IOException("newsletter media upload failed: HTTP "
                     + resp.statusCode() + ": " + resp.body());
@@ -163,7 +177,7 @@ public final class MediaUploader {
                 .build();
             LOG.debug("Uploading {} bytes to {} (mmsType={})", enc.uploadBytes().length, host, mmsType);
             try {
-                resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                resp = http().send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 if (resp.statusCode() == 200) break;
                 lastError = new IOException("media upload failed: HTTP "
                     + resp.statusCode() + ": " + resp.body());
@@ -220,7 +234,7 @@ public final class MediaUploader {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(bytes))
                 .build();
             try {
-                resp = HTTP.send(req,
+                resp = http().send(req,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 if (resp.statusCode() >= 200 && resp.statusCode() < 300) break;
                 lastError = new IOException("product image upload failed: HTTP "
@@ -278,7 +292,7 @@ public final class MediaUploader {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(imageBytes))
                 .build();
             try {
-                resp = HTTP.send(req,
+                resp = http().send(req,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 if (resp.statusCode() >= 200 && resp.statusCode() < 300) break;
                 lastError = new IOException("business cover photo upload failed: HTTP "
@@ -383,6 +397,6 @@ public final class MediaUploader {
             .header("Referer", "https://web.whatsapp.com/")
             .DELETE()
             .build();
-        HTTP.send(request, HttpResponse.BodyHandlers.discarding());
+        http().send(request, HttpResponse.BodyHandlers.discarding());
     }
 }

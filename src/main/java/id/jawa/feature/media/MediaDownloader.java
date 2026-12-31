@@ -1,6 +1,7 @@
 package id.jawa.feature.media;
 
 import id.jawa.feature.messaging.MessageReceiver;
+import id.jawa.protocol.connection.ProxyConfig;
 import id.jawa.proto.Wa;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,9 +22,22 @@ import java.time.Duration;
 public final class MediaDownloader {
 
     private static final Logger LOG = LoggerFactory.getLogger(MediaDownloader.class);
-    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(15))
-        .build();
+    private static volatile ProxyConfig proxy;
+    private static volatile HttpClient httpClient =
+        ProxyConfig.httpClient(null, Duration.ofSeconds(15));
+
+    public static void setProxy(ProxyConfig proxyConfig) {
+        proxy = proxyConfig;
+        httpClient = ProxyConfig.httpClient(proxyConfig, Duration.ofSeconds(15));
+    }
+
+    public static ProxyConfig proxy() {
+        return proxy;
+    }
+
+    private static HttpClient http() {
+        return httpClient;
+    }
 
     private MediaDownloader() {}
 
@@ -181,7 +195,7 @@ public final class MediaDownloader {
             .GET()
             .build();
         HttpResponse<byte[]> response =
-            HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            http().send(request, HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode() == 404 || response.statusCode() == 410) {
             throw new ExpiredMediaException(response.statusCode(), url);
         }

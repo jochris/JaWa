@@ -30,6 +30,40 @@ class ProxyConfigTest {
     }
 
     @Test
+    void httpClientSelectorCarriesProxyType() {
+        ProxyConfig socks = ProxyConfig.socks5("127.0.0.1", 1080);
+        java.util.List<java.net.Proxy> selected = socks.proxySelector()
+            .select(java.net.URI.create("https://mmg.whatsapp.net/"));
+        assertThat(selected).hasSize(1);
+        assertThat(selected.get(0).type()).isEqualTo(java.net.Proxy.Type.SOCKS);
+        assertThat(ProxyConfig.httpClient(socks,
+            java.time.Duration.ofSeconds(5))).isNotNull();
+        assertThat(ProxyConfig.httpClient(null,
+            java.time.Duration.ofSeconds(5))).isNotNull();
+
+        ProxyConfig http = ProxyConfig.http("127.0.0.1", 3128, "u", "p");
+        assertThat(http.proxySelector()
+            .select(java.net.URI.create("https://graph.facebook.com/"))
+            .get(0).type()).isEqualTo(java.net.Proxy.Type.HTTP);
+    }
+
+    @Test
+    void mediaHttpCarriesProxy() {
+        ProxyConfig socks = ProxyConfig.socks5("127.0.0.1", 1080);
+        try {
+            id.jawa.feature.media.MediaUploader.setProxy(socks);
+            id.jawa.feature.media.MediaDownloader.setProxy(socks);
+            assertThat(id.jawa.feature.media.MediaUploader.proxy())
+                .isEqualTo(socks);
+            assertThat(id.jawa.feature.media.MediaDownloader.proxy())
+                .isEqualTo(socks);
+        } finally {
+            id.jawa.feature.media.MediaUploader.setProxy(null);
+            id.jawa.feature.media.MediaDownloader.setProxy(null);
+        }
+    }
+
+    @Test
     void frameSocketCarriesProxy() {
         ProxyConfig proxy = ProxyConfig.socks5("127.0.0.1", 1080);
         FrameSocket socket = new FrameSocket(null, "wss://example.com/ws", proxy);

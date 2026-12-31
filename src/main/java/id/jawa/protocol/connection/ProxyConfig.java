@@ -92,6 +92,49 @@ public record ProxyConfig(Type type, String host, int port,
         return new Proxy(proxyType, new InetSocketAddress(host, port));
     }
 
+    public java.net.ProxySelector proxySelector() {
+        Proxy proxy = toJavaProxy();
+        return new java.net.ProxySelector() {
+            @Override
+            public List<Proxy> select(URI uri) {
+                return List.of(proxy);
+            }
+
+            @Override
+            public void connectFailed(URI uri, SocketAddress sa,
+                                      IOException ioe) {
+            }
+        };
+    }
+
+    public java.net.http.HttpClient.Builder httpClientBuilder(
+            java.time.Duration connectTimeout) {
+        java.net.http.HttpClient.Builder builder =
+            java.net.http.HttpClient.newBuilder()
+                .connectTimeout(connectTimeout)
+                .proxy(proxySelector());
+        if (hasCredentials()) {
+            builder.authenticator(new java.net.Authenticator() {
+                @Override
+                protected PasswordAuthentication getPasswordAuthentication() {
+                    return new PasswordAuthentication(username(),
+                        password() == null
+                            ? new char[0] : password().toCharArray());
+                }
+            });
+        }
+        return builder;
+    }
+
+    public static java.net.http.HttpClient httpClient(
+            ProxyConfig proxy, java.time.Duration connectTimeout) {
+        if (proxy == null) {
+            return java.net.http.HttpClient.newBuilder()
+                .connectTimeout(connectTimeout).build();
+        }
+        return proxy.httpClientBuilder(connectTimeout).build();
+    }
+
     public SSLSocketFactory socksSslSocketFactory() {
         if (type != Type.SOCKS5) {
             throw new IllegalStateException("only SOCKS5 needs a socket factory");
