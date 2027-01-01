@@ -22,14 +22,14 @@ Maven:
 <dependency>
     <groupId>io.github.jochris</groupId>
     <artifactId>JaWa</artifactId>
-    <version>0.0.8</version>
+    <version>0.1.0</version>
 </dependency>
 ```
 
 Gradle:
 
 ```groovy
-implementation 'io.github.jochris:JaWa:0.0.8'
+implementation 'io.github.jochris:JaWa:0.1.0'
 ```
 
 ## Quick start

@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+Known gaps, not fixed or not live-proven yet:
+
+- Call audio: two-way audio and the DataChannel handshake are not live-proven. Signaling, relay allocation, and the DataChannel transport exist and are unit tested, but no call has carried sound end to end yet.
+- Incoming PQXDH initiation is not live-proven, and neither is PQXDH without a one-time prekey. Outbound PQ DM decryption on the official phone was live-proven earlier.
+- Group sender-key distribution with PQ versus classic sessions is not live-proven.
+- External app-state snapshot download has no live trigger proof yet. Inline app-state sync is live-proven.
+- Broadcast list save, create, and delete through app-state are unit tested only. Sending to a broadcast list was live-proven earlier.
+- SOCKS5 proxy is unit tested only, not live-proven.
+- Typed presence, message-update, chat, and contact events are unit tested only. Typed group events fired live earlier.
+- Image poll visual ordering on the phone is unconfirmed. The send itself was ACK verified.
+- Catalog write, product messages, and business cover photo need a real WhatsApp Business account to live-test. Catalog write currently gets a 403 without one.
+- `galaxy_message` needs a published WhatsApp Flow from a real WhatsApp Business Account. The button renders live, the flow content cannot load without one.
+
+## 0.1.0
+
+First batch release since 0.0.8. Everything below is on main; live status is stated per item.
+
+- Fix PQ and classic Signal sessions coexisting: a classic session next to a PQXDH session is no longer skipped, and the own-device wire namespace now matches DM routing. Live-proven with clean PN and LID DMs.
+- Bug audit batch: media-retry routing, LID and PN fromMe detection, PQ session preservation, separate one-time prekeys, per-device send isolation, atomic Noise encrypt and send, IQ timeout and fail on reconnect, non-blocking media upload. Unit tested, live PN and LID DMs stayed clean after it.
+- Harden the frame buffer and media connection refresh, rotate group sender keys on audience and group changes, dedup and expire retry counters, and fix the reconnect lifecycle. Unit tested.
+- Normalize `createGroup` participants: device suffixes stripped, duplicates dropped, creator removed. Live-proven with a real group creation.
+- Resolve call peers from PN to LID through USync before offering. Live-proven ringing, audio still open, see Unreleased.
+- Add the call DataChannel relay transport: ICE, DTLS 1.2, and a pure Java SCTP stack for the companion relay path. Unit tested with a loopback test, not live-proven, see Unreleased.
+- Connection proxy now covers media upload, media download, and catalog GraphQL HTTP in addition to the main WebSocket, for both HTTP and SOCKS5 proxy settings. Unit tested. HTTP CONNECT proxy was live-proven earlier for the WebSocket, SOCKS5 is still open, see Unreleased.
+- Split `JaWaClient` into topic Ops classes behind the same public facade, and route service wrappers directly to the Ops classes. Public API unchanged, unit tested.
+- Move WebSocket integration tests to failsafe so the unit suite stays fast.
+- Shrink the published jars: the main jar no longer carries the proto sources and the javadoc jar skips generated proto docs. Debug info is behind a local debug profile only, release jars ship without it.
+- Relicense to MIT.
+- Shorten the README to an introduction, installation, and a quick start. Full documentation lives on the docs site, and the in-repo docs folder was removed.
+- Add bot, newsletter, and business examples.
+- Fix the DataChannel loopback test cipher suites so CI is green again. Test code only.
+
 ## 0.0.6
 
 - Live-test fixes against a real WhatsApp account (private chat and group): phone pairing-code linking ignores non-`primary_hello` link-code notifications after `companion_finish`; DM encryption uses the recipient LID identity with PN routing, excludes the own current device from pre-key bundle fetches, and surfaces pre-key fetch errors; interactive messages in DM are wrapped in `viewOnceMessage` so clients render them; `sendButtonsMessage` sends native-flow `quick_reply` buttons and `sendListMessage` a native-flow `single_select` button list instead of the legacy `buttonsMessage`/`listMessage` protos that current clients drop (and the server rejects in groups); group reaction keys omit `participant` for own messages and use the author LID for other people's messages, with `decrypt-fail="hide"` on group reaction/poll-update enc nodes; media uploads fall back across all media-connection CDN hosts. Verified live: text, quote, reaction, CTA/reply buttons, button list, poll/quiz/poll V6/image poll, image/HD image/album/sticker/sticker pack, rich message, template, event, carousel, personal and group Status, payment request plus cancel, and review-and-pay. Meta AI prompt delivery is ACK-verified; a streamed reply was not observed live.

@@ -7,7 +7,7 @@
 
     <groupId>io.github.jochris</groupId>
     <artifactId>JaWa</artifactId>
-    <version>0.0.8</version>
+    <version>0.1.0</version>
     <name>JaWa</name>
     <description>Java WhatsApp library</description>
     <url>https://github.com/jochris/JaWa</url>
